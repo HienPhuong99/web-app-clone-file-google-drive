@@ -24,6 +24,17 @@ dán link được share → (tuỳ chọn) dán link thư mục đích → bấ
 - Kiểm tra trước khi copy: thư mục/tệp cùng tên đã có ở đích được dùng lại/bỏ qua, nên chạy lại cùng link + cùng thư mục đích sẽ chỉ copy phần còn thiếu.
 - Không cần server, không cần thẻ thanh toán. Mỗi người dùng copy vào Drive của chính họ.
 
+## Nhật ký, chạy tiếp, kiểm tra thiếu
+- **Nhật ký**: mỗi lần chạy được ghi vào Google Sheet **"Drive Clone – Nhật ký"** trong Drive của bạn (tự tạo lần đầu, có link "Nhật ký" ở đầu app).
+  - Trang *Lần chạy*: giờ, link, thư mục đích, trạng thái (Đang chạy / Xong / Xong, có lỗi / Dừng / Bị gián đoạn), số tệp mới, bỏ qua, lỗi, thiếu.
+  - Trang *Tệp lỗi - thiếu*: từng tệp kèm **đường dẫn**, loại lỗi (tạm thời / cố định / Drive đầy / hết hạn mức) và lý do.
+- **Cúp điện, tắt máy, mất mạng giữa chừng**: phần đã copy vẫn còn trong Drive (Google copy trên máy chủ, không có tệp hỏng nửa chừng). Mở lại app → mục **Lần trước chưa xong** → **Tiếp tục**; tệp đã có tự bỏ qua.
+- **Kiểm tra thiếu**: liệt kê tệp chưa có ở thư mục đích, không copy gì.
+- Tự thử lại khi Google báo bận (3 lần); dừng sớm và báo rõ khi Drive đầy hoặc chạm hạn mức trong ngày.
+- Không chạy trùng: cùng link + cùng thư mục đích đang copy ở tab/máy khác thì báo và chờ (tab cũ đóng thì khoảng 2 phút sau chạy được).
+- Lối tắt (shortcut) tới thư mục nằm trong thư mục nguồn: copy cả thư mục đó.
+- Kiểm thử logic offline: `node test/mock_test.js`.
+
 ## Dùng trên iPhone (Phím tắt)
 App tự điền link khi mở bằng `…/web-app-clone-file-google-drive/?src=<link đã mã hoá>` (hoặc `…/exec?src=…`) (thêm `&dst=<link thư mục đích>` nếu muốn); bạn chỉ cần bấm **Clone**.
 Tạo một lần trong app **Phím tắt** (khoảng 2 phút):

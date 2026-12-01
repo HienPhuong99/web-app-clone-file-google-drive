@@ -9,17 +9,17 @@
 :root{color-scheme:light;--tint:.35;interpolate-size:allow-keywords;--ios:cubic-bezier(.32,.72,0,1);
 --wall:#e8edf6;--b1:#7ec3ff;--b2:#c6a8ff;--b3:#ffb3c6;--b4:#9eeed3;
 --text:#0b0b0f;--muted:rgba(60,60,67,.74);--faint:rgba(60,60,67,.52);--line:rgba(60,60,67,.14);--track:rgba(120,120,128,.13);
---accent:#007aff;--ink:#0057d1;--m1:.72;--m2:.2;--m3:.42;--ok:#1f9d4c;--err:#e5352b;--err-bg:rgba(255,59,48,.13);
+--accent:#007aff;--ink:#0057d1;--m1:.72;--m2:.2;--m3:.42;--ok:#1f9d4c;--err:#e5352b;--err-bg:rgba(255,59,48,.13);--warn:#b35c00;--warn-bg:rgba(255,149,0,.15);
 --g:255 255 255;--ga:calc(.4 + var(--tint)*.5);--bar-a:calc(.16 + var(--tint)*.22);--brd:rgba(255,255,255,.7);--bar-brd:rgba(255,255,255,.62);--edge:rgba(0,0,0,.09);--spec:rgba(255,255,255,.95);--spec-b:rgba(255,255,255,.58);--rim:rgba(255,255,255,.42);--sheen-t:rgba(255,255,255,.38);--sheen-b:rgba(255,255,255,.2);
 --sh:0 8px 28px rgba(40,50,90,.12);--sh-s:0 2px 8px rgba(40,50,90,.1);--bar-sh:inset 0 1.5px 1px var(--spec),inset 0 -1.5px 1.5px var(--spec-b),inset 0 0 12px var(--rim),0 0 0 .5px var(--edge),0 12px 32px rgba(20,30,60,.18)}
 @media (prefers-color-scheme:dark){:root:not([data-theme=light]){color-scheme:dark;--wall:#05060b;--b1:#1c48c9;--b2:#5f27c4;--b3:#a3185a;--b4:#0b6e5a;
 --text:#f5f5f7;--muted:rgba(235,235,245,.72);--faint:rgba(235,235,245,.46);--line:rgba(235,235,245,.12);--track:rgba(120,120,128,.24);
---accent:#0a84ff;--ink:#a9d4ff;--m1:.26;--m2:.04;--m3:.14;--ok:#30d158;--err:#ff6b61;--err-bg:rgba(255,69,58,.22);
+--accent:#0a84ff;--ink:#a9d4ff;--m1:.26;--m2:.04;--m3:.14;--ok:#30d158;--err:#ff6b61;--err-bg:rgba(255,69,58,.22);--warn:#ffb340;--warn-bg:rgba(255,159,10,.2);
 --g:30 30 36;--ga:calc(.36 + var(--tint)*.52);--bar-a:calc(.22 + var(--tint)*.26);--brd:rgba(255,255,255,.14);--bar-brd:rgba(255,255,255,.26);--edge:rgba(0,0,0,.6);--spec:rgba(255,255,255,.42);--spec-b:rgba(255,255,255,.18);--rim:rgba(255,255,255,.14);--sheen-t:rgba(255,255,255,.18);--sheen-b:rgba(255,255,255,.07);
 --sh:0 10px 30px rgba(0,0,0,.45);--sh-s:0 2px 8px rgba(0,0,0,.35);--bar-sh:inset 0 1.5px 1px var(--spec),inset 0 -1.5px 1.5px var(--spec-b),inset 0 0 14px var(--rim),0 0 0 .5px var(--edge),0 14px 36px rgba(0,0,0,.48)}}
 :root[data-theme=dark]{color-scheme:dark;--wall:#05060b;--b1:#1c48c9;--b2:#5f27c4;--b3:#a3185a;--b4:#0b6e5a;
 --text:#f5f5f7;--muted:rgba(235,235,245,.72);--faint:rgba(235,235,245,.46);--line:rgba(235,235,245,.12);--track:rgba(120,120,128,.24);
---accent:#0a84ff;--ink:#a9d4ff;--m1:.26;--m2:.04;--m3:.14;--ok:#30d158;--err:#ff6b61;--err-bg:rgba(255,69,58,.22);
+--accent:#0a84ff;--ink:#a9d4ff;--m1:.26;--m2:.04;--m3:.14;--ok:#30d158;--err:#ff6b61;--err-bg:rgba(255,69,58,.22);--warn:#ffb340;--warn-bg:rgba(255,159,10,.2);
 --g:30 30 36;--ga:calc(.36 + var(--tint)*.52);--bar-a:calc(.22 + var(--tint)*.26);--brd:rgba(255,255,255,.14);--bar-brd:rgba(255,255,255,.26);--edge:rgba(0,0,0,.6);--spec:rgba(255,255,255,.42);--spec-b:rgba(255,255,255,.18);--rim:rgba(255,255,255,.14);--sheen-t:rgba(255,255,255,.18);--sheen-b:rgba(255,255,255,.07);
 --sh:0 10px 30px rgba(0,0,0,.45);--sh-s:0 2px 8px rgba(0,0,0,.35);--bar-sh:inset 0 1.5px 1px var(--spec),inset 0 -1.5px 1.5px var(--spec-b),inset 0 0 14px var(--rim),0 0 0 .5px var(--edge),0 14px 36px rgba(0,0,0,.48)}
 
@@ -107,10 +107,20 @@ label{display:block;font-size:15px;font-weight:600;letter-spacing:-.01em;margin:
 .fails{margin-top:4px;font-size:12px;color:var(--muted)}
 .fails>summary{justify-content:flex-start;color:var(--err);font-weight:600;min-height:32px}
 .fails>div{background:var(--err-bg);border-radius:12px;padding:8px 10px}
+.i-warn,.fails.miss>summary,.stop{color:var(--warn)}
+.fails.miss>div{background:var(--warn-bg)}
+.stop{font-weight:600}
 
-/* Thanh nổi chứa nút Clone */
-.bar{position:sticky;bottom:max(14px,env(safe-area-inset-bottom));z-index:10;isolation:isolate;padding:4px;border-radius:999px;margin-top:4px}
-.bar .btn{position:relative;z-index:3;display:flex;align-items:center;justify-content:center;gap:8px;width:100%;min-height:46px;font-size:16px}
+/* Lần trước chưa xong */
+#pending{padding:6px 16px 10px}
+.ph{font-size:15px;font-weight:700;margin:8px 0 0}
+.acts{display:flex;gap:8px;margin-top:8px}
+.btn.sm{min-height:36px;padding:6px 14px;font-size:14px}
+
+/* Thanh nổi chứa nút Clone + Kiểm tra thiếu */
+.bar{position:sticky;bottom:max(14px,env(safe-area-inset-bottom));z-index:10;isolation:isolate;display:flex;gap:4px;padding:4px;border-radius:999px;margin-top:4px}
+.bar .btn{position:relative;z-index:3;display:flex;align-items:center;justify-content:center;gap:8px;flex:1;min-width:0;min-height:46px;font-size:16px}
+.bar .btn.tint{flex:1.4}
 .bar .btn:disabled{color:var(--muted);cursor:wait}
 .bar .ico{width:18px;height:18px;color:inherit}
 .sr{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
@@ -128,6 +138,7 @@ details.src>summary{min-height:48px}
 .guide-body{padding:0 0 12px}
 .fails>summary{min-height:44px}
 .bar .btn{min-height:50px;font-size:17px}
+.btn.sm{min-height:44px}
 /* đã nằm trên thẻ kính: bỏ lớp mờ thứ hai cho nhẹ máy */
 textarea,input{-webkit-backdrop-filter:none;backdrop-filter:none;background:rgb(var(--g)/calc(var(--ga) + .12))}
 }
@@ -183,6 +194,12 @@ textarea,input{-webkit-backdrop-filter:none;backdrop-filter:none;background:rgb(
     <button type="button" class="btn icon" id="theme" aria-label="Đổi giao diện sáng / tối">◐</button>
   </header>
 
+  <section id="pending" class="card" hidden>
+    <h2 class="ph">Lần trước chưa xong</h2>
+    <div id="plist"></div>
+    <p class="hint">Bấm <b>Tiếp tục</b> để chạy lại đúng link và thư mục đích; tệp đã có sẽ tự bỏ qua. <a id="plog" href="#">Xem nhật ký đầy đủ</a></p>
+  </section>
+
   <details class="src">
     <summary>Hướng dẫn sử dụng</summary>
     <div class="guide-body">
@@ -191,7 +208,9 @@ textarea,input{-webkit-backdrop-filter:none;backdrop-filter:none;background:rgb(
         <li>Tuỳ chọn: dán link thư mục đích trong Drive của bạn.</li>
         <li>Bấm <b>Clone</b>, chờ đến khi hiện dấu tích xanh rồi bấm vào tên để mở bản copy.</li>
       </ol>
-      App kiểm tra trước khi copy: tệp/thư mục cùng tên đã có ở đích sẽ được bỏ qua. Copy bị dừng giữa chừng? Chạy lại đúng link + thư mục đích cũ, app chỉ copy phần còn thiếu.<br>
+      App kiểm tra trước khi copy: tệp/thư mục cùng tên đã có ở đích sẽ được bỏ qua. Copy bị dừng giữa chừng (cúp điện, tắt máy, mất mạng)? Mở lại app, bấm <b>Tiếp tục</b> ở mục "Lần trước chưa xong", app chỉ copy phần còn thiếu.<br>
+      <b>Kiểm tra thiếu</b>: liệt kê tệp chưa có ở thư mục đích (kèm đường dẫn), không copy gì.<br>
+      <b>Nhật ký</b>: mọi lần chạy và từng tệp lỗi/thiếu được ghi vào Google Sheet "Drive Clone – Nhật ký" trong Drive của bạn.<br>
       <b>Khi nào nên dùng app?</b>
       <ul>
         <li>Chỉ copy 1 tệp hoặc vài tệp lẻ: không cần app, mở link → <b>⋮ → Tạo bản sao</b>.</li>
@@ -216,16 +235,17 @@ textarea,input{-webkit-backdrop-filter:none;backdrop-filter:none;background:rgb(
   </form>
   <div id="log" class="card"></div>
   <p id="sr" class="sr" aria-live="polite"></p>
-  <div class="bar"><button id="go" class="btn tint" form="f">Clone</button></div>
+  <div class="bar"><button id="go" class="btn tint" form="f" value="copy">Clone</button><button id="check" class="btn" form="f" value="check">Kiểm tra thiếu</button></div>
 </main>
 <script>
 'use strict';
 const $ = (s) => document.querySelector(s);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+let email = '', busy = false;
 const run = (fn, ...a) => new Promise((ok, fail) => google.script.run.withSuccessHandler(ok).withFailureHandler((e) => fail(new Error(e && e.message ? e.message : String(e))))[fn](...a));
 
-run('me').then((email) => { $('#who').textContent = `Copy tệp hoặc thư mục được chia sẻ vào Google Drive của ${email}.`; })
-  .catch((e) => { $('#who').textContent = e.message; $('#go').disabled = true; });
+run('me').then((h) => { email = h.email; renderPending(h); })
+  .catch((e) => { $('#who').textContent = e.message; $('#go').disabled = $('#check').disabled = true; });
 
 // Điền sẵn từ ?src=…&dst=… (Phím tắt trên iPhone). Không tự chạy: người dùng vẫn bấm Clone.
 google.script.url.getLocation((l) => {
@@ -250,46 +270,96 @@ const ICON = {
   err: SVG('i-err', `<circle cx="10" cy="10" r="10" fill="currentColor"/><path d="M7 7l6 6M13 7l-6 6" ${MARK}/>`),
   spin: SVG('i-spin', `<g stroke="currentColor" stroke-width="2" stroke-linecap="round">${[...Array(8)].map((_, i) =>
     `<path d="M10 2.5v3.5" transform="rotate(${i * 45} 10 10)" opacity="${i ? .15 + i * .1 : 1}"/>`).join('')}</g>`),
+  warn: SVG('i-warn', `<circle cx="10" cy="10" r="10" fill="currentColor"/><path d="M10 5.5v5.6M10 14.3v.2" ${MARK}/>`),
 };
 const say = (t) => { $('#sr').textContent = t; }; // chỉ đọc cho trình đọc màn hình lúc bắt đầu/xong/lỗi
-function row() { const d = document.createElement('div'); d.className = 'row'; d.innerHTML = '<span></span><div class="bd"></div>'; $('#log').prepend(d); return d; }
+function row(parent) { const d = document.createElement('div'); d.className = 'row'; d.innerHTML = '<span></span><div class="bd"></div>'; if (parent) parent.append(d); else $('#log').prepend(d); return d; }
 const setIcon = (el, s) => { if (el.dataset.st !== s) { el.firstChild.innerHTML = ICON[s]; el.dataset.st = s; } }; // không khởi động lại vòng xoay mỗi giây
 const clock = (ms) => { const s = Math.floor(ms / 1000); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`; };
 function show(el, link, job, t0) {
-  setIcon(el, job.done ? (job.failed.length ? 'err' : 'ok') : 'spin');
-  const open = el.querySelector('.fails[open]') ? ' open' : ''; // giữ danh sách lỗi đang mở qua mỗi lần cập nhật
-  const failed = job.failed.length ? `<details class="fails"${open}><summary>${job.failed.length} tệp lỗi</summary><div>${job.failed.map(esc).join('<br>')}</div></details>` : '';
+  const check = job.mode === 'check';
+  setIcon(el, !job.done ? 'spin' : job.stopped || job.errors ? 'err' : check && job.missing ? 'warn' : 'ok');
+  const list = (c, n, label, items) => { // danh sách thu gọn; giữ trạng thái mở qua mỗi lần cập nhật
+    if (!n) return '';
+    const open = el.querySelector(`.${c}[open]`) ? ' open' : '';
+    const more = n > items.length ? `<br>… còn ${n - items.length} dòng nữa trong nhật ký` : '';
+    return `<details class="fails ${c}"${open}><summary>${n} ${label}</summary><div>${items.map(esc).join('<br>')}${more}</div></details>`;
+  };
+  const head = job.stopped ? 'Đã dừng' : check ? (job.done ? 'Kiểm tra xong' : 'Đang kiểm tra') : (job.done ? 'Xong' : 'Đang copy');
+  const counts = check ? `đã có ${job.skipped} tệp, thiếu ${job.missing}` : `${job.copied} tệp mới${job.skipped ? `, bỏ qua ${job.skipped} tệp đã có` : ''}`;
   const left = job.done ? '' : ` · còn ${job.queue.length} thư mục`;
+  const log = job.log ? ` · <a href="${esc(job.log)}">Nhật ký</a>` : '';
   const last = !job.done && job.last ? `<span class="m">Vừa copy: ${esc(job.last)}</span>` : '';
-  const skipped = job.skipped ? `, bỏ qua ${job.skipped} tệp đã có` : '';
-  el.lastChild.innerHTML = `<a href="${esc(job.url)}">${esc(job.name)}</a><span class="m">${job.done ? 'Xong' : 'Đang copy'}, ${job.copied} tệp mới${skipped}${left} · ${clock(Date.now() - t0)}</span>${last}${failed}<span class="lnk">${esc(link)}</span>`;
+  const stop = job.stopped ? `<span class="m stop">${esc(job.stopped)}</span>` : '';
+  el.lastChild.innerHTML = `<a href="${esc(job.url)}">${esc(job.name)}</a><span class="m">${head}, ${counts}${left} · ${clock(Date.now() - t0)}${log}</span>${last}${stop}`
+    + list('miss', job.missing, 'tệp chưa có', job.missingList) + list('err', job.errors, 'tệp lỗi', job.failed) + `<span class="lnk">${esc(link)}</span>`;
 }
 
-$('#f').onsubmit = async (e) => {
-  e.preventDefault();
-  const links = $('#src').value.split(/\s+/).filter(Boolean);
-  const dest = $('#dst').value.trim();
-  const go = $('#go');
-  go.disabled = true; go.innerHTML = ICON.spin + 'Đang copy…';
+// "Lần trước chưa xong": các lần copy bị gián đoạn / dừng / còn lỗi, đọc từ nhật ký trong Drive
+const when = (ms) => new Date(ms).toLocaleString('vi-VN', { hour: '2-digit', minute: '2-digit', day: '2-digit', month: '2-digit' });
+function renderPending(h) {
+  if (email) $('#who').innerHTML = `Copy tệp hoặc thư mục được chia sẻ vào Google Drive của ${esc(email)}.${h.log ? ` <a href="${esc(h.log)}">Nhật ký</a>` : ''}`;
+  const box = $('#pending'), list = $('#plist');
+  list.innerHTML = '';
+  if (h.log) $('#plog').href = h.log;
+  for (const p of h.pending) {
+    const d = row(list);
+    setIcon(d, p.status === 'Bị gián đoạn' ? 'warn' : 'err');
+    d.lastChild.innerHTML = `<b>${esc(p.name)}</b><span class="m">${esc(p.status)} · ${when(p.when)} · ${p.copied} tệp mới${p.errors ? `, ${p.errors} lỗi` : ''}</span>`
+      + `<span class="lnk">${esc(p.src)} → ${esc(p.dst || 'My Drive')}</span>`
+      + `<div class="acts"><button type="button" class="btn tint sm" data-act="go">Tiếp tục</button><button type="button" class="btn sm" data-act="hide">Ẩn</button></div>`;
+    const drop = () => { d.remove(); box.hidden = !list.children.length; };
+    d.querySelector('[data-act=go]').onclick = () => {
+      if (busy) return;
+      $('#src').value = p.src; $('#dst').value = p.dst;
+      drop(); start([p.src], p.dst, 'copy');
+    };
+    d.querySelector('[data-act=hide]').onclick = () => { drop(); run('hide', p.id).catch(() => {}); };
+  }
+  box.hidden = !h.pending.length;
+}
+
+function setBusy(on, mode) {
+  busy = on;
+  for (const b of document.querySelectorAll('.bar .btn, #plist .btn')) b.disabled = on;
+  if (on) (mode === 'check' ? $('#check') : $('#go')).innerHTML = ICON.spin + (mode === 'check' ? 'Đang kiểm tra…' : 'Đang copy…');
+  else { $('#go').textContent = 'Clone'; $('#check').textContent = 'Kiểm tra thiếu'; }
+}
+// Lỡ đóng/tải lại trang khi đang chạy: trình duyệt hỏi lại (Safari trên iPhone bỏ qua, nhưng nhật ký vẫn ghi "Bị gián đoạn")
+addEventListener('beforeunload', (e) => { if (busy) { e.preventDefault(); e.returnValue = ''; } });
+
+async function start(links, dest, mode) {
+  setBusy(true, mode);
   for (const link of links) {
     const el = row(); setIcon(el, 'spin'); el.lastChild.innerHTML = `Đang mở…<span class="lnk">${esc(link)}</span>`;
     const t0 = Date.now();
     let job, tick;
     try {
-      job = await run('cloneStart', link, dest);
-      say(`Đang copy ${job.name}`);
+      job = await run('cloneStart', link, dest, mode);
+      say(`${mode === 'check' ? 'Đang kiểm tra' : 'Đang copy'} ${job.name}`);
       show(el, link, job, t0);
       tick = setInterval(() => show(el, link, job, t0), 1000); // đồng hồ chạy cả khi đang chờ máy chủ
       while (!job.done) { job = await run('cloneStep', job); show(el, link, job, t0); }
-      say(`Xong ${job.name}: ${job.copied} tệp mới${job.failed.length ? `, ${job.failed.length} tệp lỗi` : ''}`);
+      say(job.stopped ? `Dừng ${job.name}: ${job.stopped}` : mode === 'check'
+        ? `Kiểm tra xong ${job.name}: thiếu ${job.missing} tệp`
+        : `Xong ${job.name}: ${job.copied} tệp mới${job.errors ? `, ${job.errors} tệp lỗi` : ''}`);
     } catch (err) {
-      setIcon(el, 'err'); el.lastChild.innerHTML = `${esc(err.message)}<span class="lnk">${esc(link)}</span>`;
+      setIcon(el, 'err');
+      el.lastChild.innerHTML = `${esc(err.message)}${job && job.log ? ` · <a href="${esc(job.log)}">Nhật ký</a>` : ''}<span class="lnk">${esc(link)}</span>`;
       say(`Lỗi: ${err.message}`);
     } finally {
       clearInterval(tick);
     }
   }
-  go.disabled = false; go.textContent = 'Clone';
+  setBusy(false);
+  run('history').then(renderPending).catch(() => {});
+}
+
+$('#f').onsubmit = (e) => {
+  e.preventDefault();
+  if (busy) return;
+  const mode = e.submitter && e.submitter.value === 'check' ? 'check' : 'copy';
+  start($('#src').value.split(/\s+/).filter(Boolean), $('#dst').value.trim(), mode);
 };
 </script>
 </body>

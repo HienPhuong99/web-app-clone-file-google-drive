@@ -1,9 +1,17 @@
 /**
  * Drive Clone – copy tệp/thư mục được chia sẻ trên Google Drive vào Drive của bạn.
  * Deploy dạng Web app với "Execute as: User accessing the web app".
+ * Mỗi lần chạy được ghi vào Google Sheet "Drive Clone – Nhật ký" trong Drive của người dùng.
  */
 // Mỗi lần gọi chạy tối đa ~20 giây rồi trả về để giao diện cập nhật tiến độ (giới hạn cứng của Apps Script là 6 phút/lần).
 const TIME_BUDGET_MS = 20 * 1000;
+const LEASE_MS = 2 * 60 * 1000; // khoá chống chạy trùng 1 link; tự hết hạn nếu tab bị đóng / cúp điện
+const STALE_MS = 3 * 60 * 1000; // "Đang chạy" mà 3 phút không cập nhật = bị gián đoạn
+const LOG_NAME = 'Drive Clone – Nhật ký';
+const RUNS = 'Lần chạy', FILES = 'Tệp lỗi - thiếu';
+const RUN_COLS = ['Mã', 'Bắt đầu', 'Cập nhật', 'Trạng thái', 'Loại', 'Tên', 'Link nguồn', 'Thư mục đích', 'Tệp mới', 'Đã có / bỏ qua', 'Lỗi', 'Thiếu', 'Tệp cuối'];
+const FILE_COLS = ['Mã lần chạy', 'Thời gian', 'Loại', 'Đường dẫn', 'Lý do', 'Link tệp nguồn'];
+const LABEL = { temp: 'Lỗi tạm thời (đã thử lại 3 lần)', perm: 'Lỗi cố định', full: 'Drive đầy', daily: 'Hết hạn mức hôm nay' };
 
 function doGet() {
   return HtmlService.createHtmlOutputFromFile('Index')
@@ -44,11 +52,14 @@ function open_(id) {
 
 const q_ = (s) => String(s).replace(/\\/g, '\\\\').replace(/'/g, "\\'");
 
-/** Dùng lại thư mục con cùng tên nếu đã có (để chạy tiếp lần copy dở), chưa có thì tạo. */
-function subfolder_(parent, name) {
+/** Thư mục con cùng tên nếu đã có, không thì null. */
+function find_(parent, name) {
   const it = parent.searchFolders(`title = '${q_(name)}' and trashed = false`);
-  return it.hasNext() ? it.next() : parent.createFolder(name);
+  return it.hasNext() ? it.next() : null;
 }
+
+/** Dùng lại thư mục con cùng tên nếu đã có (để chạy tiếp lần copy dở), chưa có thì tạo. */
+const subfolder_ = (parent, name) => find_(parent, name) || parent.createFolder(name);
 
 /** Đếm tệp đã có trong thư mục đích theo tên: {tên: số lượng} – tệp trùng tên sẽ được bỏ qua. */
 function have_(folder) {
@@ -58,71 +69,271 @@ function have_(folder) {
   return m;
 }
 
-function me() {
-  guard_();
-  return Session.getActiveUser().getEmail();
+/** Phân loại lỗi: full = Drive đầy, daily = hết hạn mức ngày, temp = Google bận (thử lại được), perm = còn lại. */
+function kind_(msg) {
+  const m = String(msg);
+  if (/storage ?quota|insufficient storage|hết dung lượng|bộ nhớ.*đầy/i.test(m)) return 'full';
+  if (/for one day|per day|daily limit|trong một ngày|mỗi ngày/i.test(m)) return 'daily';
+  if (/rate ?limit|too many|try again|timed? ?out|backend|internal error|server error|unavailable|quá nhiều|thử lại|máy chủ/i.test(m)) return 'temp';
+  return 'perm';
 }
 
-/**
- * Bắt đầu clone. source: link tệp/thư mục; dest: link thư mục đích (trống = My Drive).
- * Trả về job; client gọi cloneStep(job) lặp lại cho đến khi job.done.
- */
-function cloneStart(source, dest) {
-  guard_();
-  const src = open_(parseId_(source));
-  const dst = String(dest || '').trim() ? DriveApp.getFolderById(parseId_(dest)) : DriveApp.getRootFolder();
-  if (src.type === 'file') {
-    const name = src.item.getName();
-    const existing = dst.searchFiles(`title = '${q_(name)}' and trashed = false`);
-    if (existing.hasNext()) {
-      return { done: true, copied: 0, skipped: 1, failed: [], url: existing.next().getUrl(), name: name };
-    }
-    try {
-      const copy = src.item.makeCopy(name, dst);
-      return { done: true, copied: 1, skipped: 0, failed: [], url: copy.getUrl(), name: copy.getName() };
-    } catch (e) {
-      throw new Error(`Không copy được "${name}": ${e.message} (chủ sở hữu có thể đã tắt quyền tải xuống/sao chép).`);
+/** Chạy fn, gặp lỗi tạm thời thì chờ 2s, 5s, 10s rồi thử lại. */
+function retry_(fn) {
+  for (let i = 0; ; i++) {
+    try { return fn(); } catch (e) {
+      if (i >= 3 || kind_(e.message) !== 'temp') throw e;
+      Utilities.sleep([2000, 5000, 10000][i]);
     }
   }
-  const root = subfolder_(dst, src.item.getName());
-  return { done: false, copied: 0, skipped: 0, failed: [], url: root.getUrl(), name: root.getName(), queue: [{ src: src.item.getId(), dst: root.getId(), token: null, subDone: false }] };
 }
 
-/** Copy tiếp các tệp của thư mục cho đến khi hết giờ hoặc xong. */
+const url_ = (f) => { try { return f.getUrl(); } catch (e) { return ''; } };
+const join_ = (path, name) => (path ? path + '/' : '') + name;
+
+/** Ghi một tệp lỗi; Drive đầy / hết hạn mức / Google bận liên tục thì dừng cả lần chạy. */
+function fail_(job, path, name, e, url) {
+  const k = kind_(e.message), p = join_(path, name);
+  const hint = k === 'perm' && /permission|access|denied|not allowed|quyền/i.test(e.message) ? ' (có thể chủ tệp đã tắt quyền tải xuống/sao chép, hoặc bạn không có quyền xem)' : '';
+  job.errors++;
+  if (job.failed.length < 100) job.failed.push(`${p}: ${e.message}${hint}`);
+  job.rows.push([job.id, new Date(), LABEL[k], p, e.message + hint, url]);
+  job.streak = k === 'temp' ? job.streak + 1 : 0;
+  if (k === 'full') job.stopped = 'Drive của bạn đã hết dung lượng. Dọn bớt rồi bấm Tiếp tục.';
+  else if (k === 'daily') job.stopped = 'Đã chạm hạn mức của Google hôm nay. Ngày mai bấm Tiếp tục.';
+  else if (job.streak >= 3) job.stopped = 'Google báo bận liên tục (có thể đã chạm hạn mức ~750 GB copy/ngày). Đợi vài giờ rồi bấm Tiếp tục.';
+}
+
+function missing_(job, path, f) {
+  const p = join_(path, f.getName());
+  job.missing++;
+  if (job.missingList.length < 100) job.missingList.push(p);
+  job.rows.push([job.id, new Date(), 'Thiếu', p, '', url_(f)]);
+}
+
+/** Khoá theo cặp nguồn→đích để 2 tab/máy không copy cùng lúc (sinh tệp trùng). Chỉ áp dụng khi copy. */
+function lease_(job, on) {
+  if (job.mode !== 'copy') return;
+  const lock = LockService.getUserLock();
+  lock.waitLock(10000);
+  try {
+    const props = PropertiesService.getUserProperties(), k = 'run:' + job.key;
+    const cur = JSON.parse(props.getProperty(k) || 'null');
+    if (on && cur && cur.id !== job.id && cur.until > Date.now()) {
+      throw new Error('Link này đang được copy ở tab hoặc máy khác. Đợi chạy xong; nếu tab đó đã đóng thì khoảng 2 phút nữa thử lại.');
+    }
+    if (on) props.setProperty(k, JSON.stringify({ id: job.id, until: Date.now() + LEASE_MS }));
+    else if (cur && cur.id === job.id) props.deleteProperty(k);
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+// ---------- Nhật ký (Google Sheet) ----------
+
+function sheet_(ss, name, cols) {
+  let sh = ss.getSheetByName(name);
+  if (!sh) {
+    sh = ss.insertSheet(name);
+    sh.getRange(1, 1, 1, cols.length).setValues([cols]).setFontWeight('bold');
+    sh.setFrozenRows(1);
+  }
+  return sh;
+}
+
+/** Mở sổ nhật ký; create=true thì tạo mới nếu chưa có (hoặc đã bị xoá). */
+function book_(create) {
+  const props = PropertiesService.getUserProperties();
+  const id = props.getProperty('LOG_ID');
+  if (id) {
+    try { if (!DriveApp.getFileById(id).isTrashed()) return SpreadsheetApp.openById(id); } catch (e) { /* đã xoá */ }
+  }
+  if (!create) return null;
+  const ss = SpreadsheetApp.create(LOG_NAME);
+  const first = ss.getSheets()[0];
+  sheet_(ss, RUNS, RUN_COLS);
+  sheet_(ss, FILES, FILE_COLS);
+  ss.deleteSheet(first);
+  props.setProperty('LOG_ID', ss.getId());
+  return ss;
+}
+
+const status_ = (j) => j.stopped ? 'Dừng: ' + j.stopped
+  : !j.done ? (j.mode === 'check' ? 'Đang kiểm tra' : 'Đang chạy')
+  : j.mode === 'check' ? (j.missing ? 'Còn thiếu' : 'Đủ')
+  : j.errors ? 'Xong, có lỗi' : 'Xong';
+
+/** Ghi/cập nhật dòng của lần chạy + đổ các dòng tệp lỗi/thiếu đang chờ. */
+function logRun_(job, status) {
+  const lock = LockService.getUserLock();
+  lock.waitLock(20000);
+  try {
+    const ss = book_(true);
+    const runs = sheet_(ss, RUNS, RUN_COLS);
+    const vals = [job.id, new Date(job.started), new Date(), status, job.mode === 'check' ? 'Kiểm tra' : 'Copy', job.name,
+      job.src, job.dst || 'My Drive', job.copied, job.skipped, job.errors, job.missing, job.last || ''];
+    const hit = runs.getRange('A:A').createTextFinder(job.id).matchEntireCell(true).findNext();
+    if (hit) runs.getRange(hit.getRow(), 1, 1, vals.length).setValues([vals]);
+    else runs.appendRow(vals);
+    if (job.rows.length) {
+      const files = sheet_(ss, FILES, FILE_COLS);
+      files.getRange(files.getLastRow() + 1, 1, job.rows.length, FILE_COLS.length).setValues(job.rows);
+    }
+    job.rows = [];
+    job.log = ss.getUrl();
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+/** Các lần copy chưa xong (bị gián đoạn / dừng / còn lỗi) – lần mới nhất của mỗi cặp nguồn→đích. */
+function history() {
+  guard_();
+  const ss = book_(false);
+  if (!ss) return { log: null, pending: [] };
+  const sh = sheet_(ss, RUNS, RUN_COLS);
+  const n = sh.getLastRow();
+  if (n < 2) return { log: ss.getUrl(), pending: [] };
+  const start = Math.max(2, n - 299);
+  const rows = sh.getRange(start, 1, n - start + 1, RUN_COLS.length).getValues();
+  const latest = {};
+  rows.forEach((r, i) => { if (r[4] === 'Copy') latest[r[6] + '>' + r[7]] = { r, row: start + i }; });
+  const pending = [];
+  Object.keys(latest).forEach((key) => {
+    const { r, row } = latest[key];
+    let st = String(r[3]);
+    const updated = new Date(r[2]).getTime();
+    if (/^Đang/.test(st)) {
+      if (Date.now() - updated < STALE_MS) return; // đang chạy ở tab khác
+      st = 'Bị gián đoạn';
+      sh.getRange(row, 4).setValue(st);
+    }
+    if (st === 'Xong' || st === 'Đã ẩn') return;
+    pending.push({ id: String(r[0]), status: st, when: updated, name: String(r[5]), src: String(r[6]),
+      dst: r[7] === 'My Drive' ? '' : String(r[7]), copied: Number(r[8]) || 0, errors: Number(r[10]) || 0 });
+  });
+  pending.sort((a, b) => b.when - a.when);
+  return { log: ss.getUrl(), pending: pending.slice(0, 10) };
+}
+
+/** Ẩn một lần chạy khỏi danh sách "Lần trước chưa xong". */
+function hide(id) {
+  guard_();
+  const ss = book_(false);
+  if (!ss) return;
+  const sh = sheet_(ss, RUNS, RUN_COLS);
+  const hit = sh.getRange('A:A').createTextFinder(String(id)).matchEntireCell(true).findNext();
+  if (hit) sh.getRange(hit.getRow(), 4).setValue('Đã ẩn');
+}
+
+function me() {
+  guard_();
+  return Object.assign({ email: Session.getActiveUser().getEmail() }, history());
+}
+
+// ---------- Copy / Kiểm tra ----------
+
+/**
+ * Bắt đầu. source: link tệp/thư mục; dest: link thư mục đích (trống = My Drive);
+ * mode: 'copy' hoặc 'check' (chỉ liệt kê tệp còn thiếu ở đích, không copy).
+ * Trả về job; client gọi cloneStep(job) lặp lại cho đến khi job.done.
+ */
+function cloneStart(source, dest, mode) {
+  guard_();
+  mode = mode === 'check' ? 'check' : 'copy';
+  const src = open_(parseId_(source));
+  const dstRoot = String(dest || '').trim() ? DriveApp.getFolderById(parseId_(dest)) : DriveApp.getRootFolder();
+  const name = src.item.getName();
+  const job = {
+    id: Utilities.getUuid().slice(0, 8), mode, started: Date.now(), src: String(source).trim(), dst: String(dest || '').trim(),
+    key: src.item.getId() + '>' + dstRoot.getId(), name, url: url_(src.item),
+    copied: 0, skipped: 0, errors: 0, missing: 0, failed: [], missingList: [], rows: [], streak: 0, seen: {}, queue: [], done: false,
+  };
+  lease_(job, true);
+  if (src.type === 'file') {
+    const existing = dstRoot.searchFiles(`title = '${q_(name)}' and trashed = false`);
+    if (existing.hasNext()) { job.skipped = 1; job.url = existing.next().getUrl(); }
+    else if (mode === 'check') missing_(job, '', src.item);
+    else {
+      try { job.url = retry_(() => src.item.makeCopy(name, dstRoot)).getUrl(); job.copied = 1; job.last = name; }
+      catch (e) { fail_(job, '', name, e, url_(src.item)); }
+    }
+    job.done = true;
+    return finish_(job);
+  }
+  const root = mode === 'check' ? find_(dstRoot, name) : subfolder_(dstRoot, name);
+  if (root) job.url = root.getUrl();
+  job.seen[src.item.getId()] = 1;
+  job.queue.push({ src: src.item.getId(), dst: root && root.getId(), path: name, token: null, subDone: false });
+  return finish_(job);
+}
+
+/** Copy (hoặc kiểm tra) tiếp cho đến khi hết giờ hoặc xong. */
 function cloneStep(job) {
   guard_();
+  try {
+    step_(job);
+  } catch (e) {
+    try { logRun_(job, 'Lỗi: ' + e.message); lease_(job, false); } catch (e2) { /* vẫn báo lỗi gốc */ }
+    throw e;
+  }
+  return finish_(job);
+}
+
+function finish_(job) {
+  if (job.stopped) job.done = true;
+  lease_(job, !job.done);
+  logRun_(job, status_(job));
+  return job;
+}
+
+/** Đưa một thư mục con (hoặc thư mục mà lối tắt trỏ tới) vào hàng đợi; bỏ qua nếu đã gặp (lối tắt vòng lặp). */
+function enqueue_(job, task, dstFolder, folder) {
+  const id = folder.getId();
+  if (job.seen[id]) return;
+  job.seen[id] = 1;
+  const name = folder.getName();
+  const dst = !dstFolder ? null : job.mode === 'check' ? find_(dstFolder, name) : subfolder_(dstFolder, name);
+  job.queue.push({ src: id, dst: dst && dst.getId(), path: join_(task.path, name), token: null, subDone: false });
+}
+
+function step_(job) {
   const t0 = Date.now();
   const outOfTime = () => Date.now() - t0 > TIME_BUDGET_MS;
-  while (job.queue.length) {
+  while (job.queue.length && !job.stopped) {
     const task = job.queue[0];
-    const dstFolder = DriveApp.getFolderById(task.dst);
+    const dstFolder = task.dst ? retry_(() => DriveApp.getFolderById(task.dst)) : null; // null: chế độ kiểm tra, đích chưa có thư mục này
     if (!task.subDone) {
-      const subs = DriveApp.getFolderById(task.src).getFolders();
-      while (subs.hasNext()) {
-        const sub = subs.next();
-        job.queue.push({ src: sub.getId(), dst: subfolder_(dstFolder, sub.getName()).getId(), token: null, subDone: false });
-      }
-      task.have = have_(dstFolder);
+      const subs = retry_(() => DriveApp.getFolderById(task.src).getFolders());
+      while (subs.hasNext()) enqueue_(job, task, dstFolder, subs.next());
+      task.have = dstFolder ? retry_(() => have_(dstFolder)) : {};
       task.subDone = true;
     }
-    const files = task.token ? DriveApp.continueFileIterator(task.token) : DriveApp.getFolderById(task.src).getFiles();
+    const files = retry_(() => task.token ? DriveApp.continueFileIterator(task.token) : DriveApp.getFolderById(task.src).getFiles());
     while (files.hasNext()) {
-      if (outOfTime()) { task.token = files.getContinuationToken(); return job; }
-      let f = files.next();
+      if (outOfTime()) { task.token = files.getContinuationToken(); return; }
+      let f = files.next(), name = f.getName();
+      const srcUrl = url_(f);
       try {
-        if (f.getMimeType() === MimeType.SHORTCUT) f = DriveApp.getFileById(f.getTargetId());
-        const name = f.getName();
+        if (f.getMimeType() === MimeType.SHORTCUT) {
+          if (f.getTargetMimeType() === MimeType.FOLDER) { enqueue_(job, task, dstFolder, DriveApp.getFolderById(f.getTargetId())); continue; }
+          f = DriveApp.getFileById(f.getTargetId());
+          name = f.getName();
+        }
         if (task.have[name]) { task.have[name]--; job.skipped++; continue; } // đã có ở đích → bỏ qua
-        f.makeCopy(name, dstFolder);
+        if (job.mode === 'check') { missing_(job, task.path, f); continue; }
+        // ponytail: lỗi "timed out" sau khi Google đã copy xong có thể sinh 1 bản trùng khi thử lại; hiếm, chấp nhận
+        retry_(() => f.makeCopy(name, dstFolder));
         job.copied++;
-        job.last = name;
+        job.streak = 0;
+        job.last = join_(task.path, name);
       } catch (e) {
-        if (job.failed.length < 100) job.failed.push(`${f.getName()}: ${e.message}`);
+        fail_(job, task.path, name, e, srcUrl);
+        if (job.stopped) return;
       }
     }
     job.queue.shift();
-    if (outOfTime()) return job;
+    if (outOfTime()) return;
   }
   job.done = true;
-  return job;
 }
