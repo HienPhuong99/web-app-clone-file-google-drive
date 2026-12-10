@@ -335,7 +335,7 @@ const WAITS = [30, 60, 120, 240];
 async function step(job) {
   for (let i = 0; ; i++) {
     try { return await run('cloneStep', job); } catch (e) {
-      if (i >= WAITS.length || /đang được copy|Execute as/.test(e.message)) throw e;
+      if (i >= WAITS.length || /đang được copy|Execute as|^Lỗi: /.test(e.message)) throw e;
       job.note = `Mất kết nối (${e.message}). Tự thử lại sau ${WAITS[i]} giây (lần ${i + 1}/${WAITS.length})…`;
       await new Promise((ok) => setTimeout(ok, WAITS[i] * 1000));
       job.note = '';

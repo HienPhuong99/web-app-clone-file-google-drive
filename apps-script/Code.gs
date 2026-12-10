@@ -245,7 +245,8 @@ function cloneStart(source, dest, mode) {
   const dstRoot = String(dest || '').trim() ? DriveApp.getFolderById(parseId_(dest)) : DriveApp.getRootFolder();
   const name = src.item.getName();
   const job = {
-    id: Utilities.getUuid().slice(0, 8), mode, started: Date.now(), src: String(source).trim(), dst: String(dest || '').trim(),
+    // mã có tiền tố chữ: mã toàn số / dạng "12e45678" bị Sheets đổi thành số → không tìm lại được dòng
+    id: 'r' + Utilities.getUuid().slice(0, 8), mode, started: Date.now(), src: String(source).trim(), dst: String(dest || '').trim(),
     key: src.item.getId() + '>' + dstRoot.getId(), name, url: url_(src.item),
     copied: 0, skipped: 0, errors: 0, missing: 0, failed: [], missingList: [], rows: [], streak: 0, seen: {}, queue: [], done: false,
   };
@@ -271,11 +272,13 @@ function cloneStart(source, dest, mode) {
 /** Copy (hoặc kiểm tra) tiếp cho đến khi hết giờ hoặc xong. */
 function cloneStep(job) {
   guard_();
+  lease_(job, true); // lần gửi lại có thể đến sau khi khoá hết hạn: tab/máy khác đã "Tiếp tục" thì dừng trước khi copy trùng
   try {
     step_(job);
   } catch (e) {
     try { logRun_(job, 'Lỗi: ' + e.message); lease_(job, false); } catch (e2) { /* vẫn báo lỗi gốc */ }
-    throw e;
+    // lỗi cố định (thư mục bị xoá / hết quyền): gắn "Lỗi: " để trình duyệt không thử lại vô ích
+    throw kind_(e.message) === 'perm' ? new Error('Lỗi: ' + e.message) : e;
   }
   return finish_(job);
 }
@@ -300,21 +303,32 @@ function enqueue_(job, task, dstFolder, folder) {
 function step_(job) {
   const t0 = Date.now();
   const outOfTime = () => Date.now() - t0 > TIME_BUDGET_MS;
-  // Trình duyệt gửi lại sau khi mất kết nối: lần trước có thể đã copy thêm tệp mà job này chưa biết → đếm lại tệp ở đích
+  // Trình duyệt gửi lại sau khi mất kết nối: lần trước có thể đã copy thêm tệp mà job này chưa biết → đếm lại tệp ở đích,
+  // trừ đi các tệp đã xử lý trước token (task.used) vì vòng lặp sẽ không gặp lại chúng – nếu không, tệp trùng tên phía sau bị bỏ sót
   if (job.resync) {
     const t = job.queue[0];
-    if (t && t.subDone && t.dst) t.have = retry_(() => have_(DriveApp.getFolderById(t.dst)));
+    if (t && t.subDone && t.dst) {
+      const m = retry_(() => have_(DriveApp.getFolderById(t.dst)));
+      for (const n in t.used || {}) m[n] = Math.max(0, (m[n] || 0) - t.used[n]);
+      t.have = m;
+    }
     job.resync = false;
   }
   while (job.queue.length && !job.stopped) {
     const task = job.queue[0];
     const dstFolder = task.dst ? retry_(() => DriveApp.getFolderById(task.dst)) : null; // null: chế độ kiểm tra, đích chưa có thư mục này
     if (!task.subDone) {
-      const subs = retry_(() => DriveApp.getFolderById(task.src).getFolders());
-      while (subs.hasNext()) enqueue_(job, task, dstFolder, subs.next());
+      // có giới hạn giờ: thư mục có hàng nghìn thư mục con (mỗi cái 1 lần tìm/tạo) không làm 1 lượt vượt 6 phút
+      const subs = retry_(() => task.subToken ? DriveApp.continueFolderIterator(task.subToken) : DriveApp.getFolderById(task.src).getFolders());
+      while (subs.hasNext()) {
+        if (outOfTime()) { task.subToken = subs.getContinuationToken(); return; }
+        enqueue_(job, task, dstFolder, subs.next()); // gặp lại thư mục đã thêm thì enqueue_ bỏ qua (job.seen)
+      }
       task.have = dstFolder ? retry_(() => have_(dstFolder)) : {};
+      task.used = {};
       task.subDone = true;
     }
+    task.used = task.used || {}; // job từ bản cũ đang chạy dở chưa có trường này
     const files = retry_(() => task.token ? DriveApp.continueFileIterator(task.token) : DriveApp.getFolderById(task.src).getFiles());
     while (files.hasNext()) {
       if (outOfTime()) { task.token = files.getContinuationToken(); return; }
@@ -322,14 +336,21 @@ function step_(job) {
       const srcUrl = url_(f);
       try {
         if (f.getMimeType() === MimeType.SHORTCUT) {
-          if (f.getTargetMimeType() === MimeType.FOLDER) { enqueue_(job, task, dstFolder, DriveApp.getFolderById(f.getTargetId())); continue; }
-          f = DriveApp.getFileById(f.getTargetId());
+          // tệp chia sẻ qua link cũ / Classroom cần resource key, thiếu thì Drive báo "Không thể tìm thấy mục có mã đã cung cấp"
+          const id = f.getTargetId(), rk = f.getTargetResourceKey();
+          if (f.getTargetMimeType() === MimeType.FOLDER) {
+            enqueue_(job, task, dstFolder, rk ? DriveApp.getFolderByIdAndResourceKey(id, rk) : DriveApp.getFolderById(id));
+            continue;
+          }
+          f = rk ? DriveApp.getFileByIdAndResourceKey(id, rk) : DriveApp.getFileById(id);
           name = f.getName();
         }
-        if (task.have[name]) { task.have[name]--; job.skipped++; continue; } // đã có ở đích → bỏ qua
+        const used = () => { task.used[name] = (task.used[name] || 0) + 1; };
+        if (task.have[name]) { task.have[name]--; used(); job.skipped++; continue; } // đã có ở đích → bỏ qua
         if (job.mode === 'check') { missing_(job, task.path, f); continue; }
         // ponytail: lỗi "timed out" sau khi Google đã copy xong có thể sinh 1 bản trùng khi thử lại; hiếm, chấp nhận
         retry_(() => f.makeCopy(name, dstFolder));
+        used();
         job.copied++;
         job.streak = 0;
         job.last = join_(task.path, name);

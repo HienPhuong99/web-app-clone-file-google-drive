@@ -13,7 +13,7 @@ function mkFile(name, parent, fail = []) {
 }
 function mkShortcut(name, parent, target) {
   const f = mkFile(name, parent);
-  Object.assign(f, { getMimeType: () => 's', getTargetId: () => target.id, getTargetMimeType: () => (target.isFolder ? 'folder' : 'x') });
+  Object.assign(f, { getMimeType: () => 's', getTargetId: () => target.id, getTargetMimeType: () => (target.isFolder ? 'folder' : 'x'), getTargetResourceKey: () => null });
   return f;
 }
 function mkFolder(name, parent) {
@@ -67,7 +67,7 @@ mkFile('c', mkFolder('SUB', old.id).id);
 
 const ctx = { SpreadsheetApp, PropertiesService, LockService, Utilities, Date, JSON,
   DriveApp: { getFileById: (id) => { if (!items[id] || items[id].isFolder) throw new Error('nf'); return items[id]; }, getFolderById: (id) => items[id], getRootFolder: () => root,
-    continueFileIterator: (t) => iter(JSON.parse(t).map((id) => items[id])) },
+    continueFileIterator: (t) => iter(JSON.parse(t).map((id) => items[id])), continueFolderIterator: (t) => iter(JSON.parse(t).map((id) => items[id])) },
   MimeType: { SHORTCUT: 's', FOLDER: 'folder' }, Session: { getActiveUser: () => ({ getEmail: () => 'me' }), getEffectiveUser: () => ({ getEmail: () => 'me' }) } };
 vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../apps-script/Code.gs'), 'utf8'), ctx);
 
@@ -156,5 +156,26 @@ job = runAll('https://drive.google.com/file/d/' + lone.id + '/view', '');
 assert.deepStrictEqual([job.copied, job.done], [1, true]);
 job = runAll('https://drive.google.com/file/d/' + lone.id + '/view', '', 'check');
 assert.deepStrictEqual([job.skipped, job.missing], [1, 0]);
+
+// 10. Mất kết nối rồi gửi lại (resync): tệp trùng tên đã copy trước token không làm bỏ sót bản trùng tên phía sau
+const s6 = mkFolder('S6', 'shared'); ['dup', 'a', 'dup'].forEach((n) => mkFile(n, s6.id));
+let j = ctx.cloneStart(link(s6), '');
+const dst6 = Object.values(items).find((x) => x.parent === root.id && x.name === 'S6');
+j.queue[0].subDone = true; j.queue[0].have = {}; j.queue[0].used = {};
+mkFile('dup', dst6.id); j.queue[0].used.dup = 1; // lượt trước đã copy 'dup' đầu tiên
+j.queue[0].token = JSON.stringify(Object.values(items).filter((x) => x.parent === s6.id).slice(1).map((x) => x.id));
+j.resync = true;
+while (!j.done) j = JSON.parse(JSON.stringify(ctx.cloneStep(JSON.parse(JSON.stringify(j)))));
+assert.deepStrictEqual(names(dst6.id), ['a', 'dup', 'dup'], 'dup thứ 2 vẫn được copy');
+assert.strictEqual(j.id[0], 'r', 'mã lần chạy có tiền tố chữ');
+
+// 11. Lỗi cố định ngoài từng tệp (thư mục nguồn bị xoá): báo "Lỗi: " để trình duyệt không thử lại
+const s7 = mkFolder('S7', 'shared'); mkFile('k', s7.id);
+const j7 = ctx.cloneStart(link(s7), '', 'check');
+j7.queue[0].src = 'gone';
+const getF = ctx.DriveApp.getFolderById;
+ctx.DriveApp.getFolderById = (id) => { if (id === 'gone') throw new Error('Không thể tìm thấy mục có mã đã cung cấp.'); return getF(id); };
+assert.throws(() => ctx.cloneStep(j7), /^Error: Lỗi: Không thể tìm thấy/);
+ctx.DriveApp.getFolderById = getF;
 
 console.log('mock test OK');
