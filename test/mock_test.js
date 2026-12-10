@@ -65,7 +65,9 @@ mkShortcut('vòng lặp', sub.id, src); // lối tắt trỏ ngược lên SRC �
 const old = mkFolder('SRC', root.id); mkFile('a', old.id); mkFile('dup', old.id);
 mkFile('c', mkFolder('SUB', old.id).id);
 
-const ctx = { SpreadsheetApp, PropertiesService, LockService, Utilities, Date, JSON,
+const mails = [];
+const MailApp = { sendEmail: (m) => mails.push(m) };
+const ctx = { MailApp, SpreadsheetApp, PropertiesService, LockService, Utilities, Date, JSON,
   DriveApp: { getFileById: (id) => { if (!items[id] || items[id].isFolder) throw new Error('nf'); return items[id]; }, getFolderById: (id) => items[id], getRootFolder: () => root,
     continueFileIterator: (t) => iter(JSON.parse(t).map((id) => items[id])), continueFolderIterator: (t) => iter(JSON.parse(t).map((id) => items[id])) },
   MimeType: { SHORTCUT: 's', FOLDER: 'folder' }, Session: { getActiveUser: () => ({ getEmail: () => 'me' }), getEffectiveUser: () => ({ getEmail: () => 'me' }) } };
@@ -177,5 +179,18 @@ const getF = ctx.DriveApp.getFolderById;
 ctx.DriveApp.getFolderById = (id) => { if (id === 'gone') throw new Error('Không thể tìm thấy mục có mã đã cung cấp.'); return getF(id); };
 assert.throws(() => ctx.cloneStep(j7), /^Error: Lỗi: Không thể tìm thấy/);
 ctx.DriveApp.getFolderById = getF;
+
+// 12. Email tổng kết: 1 email, gửi cho chính người dùng, đếm link cần xem lại, chống chèn HTML
+ctx.notify([
+  { link: 'L1', mode: 'copy', name: 'A<b>', url: 'u1', done: true, copied: 3, skipped: 1, errors: 0, missing: 0 },
+  { link: 'L2', mode: 'check', name: 'B', url: 'u2', done: true, copied: 0, skipped: 2, errors: 0, missing: 4 },
+  { link: 'L3', mode: 'copy', error: 'Không mở được' },
+]);
+assert.strictEqual(mails.length, 1);
+assert.strictEqual(mails[0].to, 'me');
+assert.strictEqual(mails[0].subject, 'Drive Clone: xong 3 link, 2 cần xem lại');
+assert(mails[0].htmlBody.includes('A&lt;b&gt;') && !mails[0].htmlBody.includes('A<b>'));
+assert(mails[0].htmlBody.includes('Xong') && mails[0].htmlBody.includes('Còn thiếu') && mails[0].htmlBody.includes('Lỗi: Không mở được') && mails[0].htmlBody.includes('L3'));
+ctx.notify([]); assert.strictEqual(mails.length, 1, 'không gửi email rỗng');
 
 console.log('mock test OK');

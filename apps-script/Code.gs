@@ -226,6 +226,33 @@ function hide(id) {
   if (hit) sh.getRange(hit.getRow(), 4).setValue('Đã ẩn');
 }
 
+const esc_ = (s) => String(s == null ? '' : s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+
+/**
+ * Gửi 1 email tổng kết cho chính người dùng sau mỗi lượt bấm Clone / Kiểm tra.
+ * items: [{name, link, url, mode, done, stopped, copied, skipped, errors, missing} | {name, link, error}]
+ */
+function notify(items) {
+  guard_();
+  items = (items || []).slice(0, 50);
+  if (!items.length) return;
+  const bad = items.filter((j) => j.error || j.stopped || j.errors || j.missing).length;
+  const lines = items.map((j) => {
+    const st = j.error ? 'Lỗi: ' + j.error : status_(j);
+    const n = j.error ? '' : j.mode === 'check' ? `đã có ${j.skipped || 0}, thiếu ${j.missing || 0}, lỗi ${j.errors || 0}`
+      : `${j.copied || 0} tệp mới, bỏ qua ${j.skipped || 0}, lỗi ${j.errors || 0}`;
+    const name = j.url ? `<a href="${esc_(j.url)}">${esc_(j.name)}</a>` : esc_(j.name || j.link);
+    return `<li><b>${name}</b> – ${esc_(st)}${n ? '<br>' + esc_(n) : ''}</li>`;
+  });
+  const ss = book_(false);
+  MailApp.sendEmail({
+    to: Session.getActiveUser().getEmail(),
+    name: 'Drive Clone',
+    subject: `Drive Clone: xong ${items.length} link${bad ? `, ${bad} cần xem lại` : ''}`,
+    htmlBody: `<ul>${lines.join('')}</ul>` + (ss ? `<p><a href="${esc_(ss.getUrl())}">Xem nhật ký đầy đủ</a></p>` : ''),
+  });
+}
+
 function me() {
   guard_();
   return Object.assign({ email: Session.getActiveUser().getEmail() }, history());

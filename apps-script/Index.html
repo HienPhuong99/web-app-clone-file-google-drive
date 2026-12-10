@@ -211,6 +211,7 @@ textarea,input{-webkit-backdrop-filter:none;backdrop-filter:none;background:rgb(
       App kiểm tra trước khi copy: tệp/thư mục cùng tên đã có ở đích sẽ được bỏ qua. Copy bị dừng giữa chừng (cúp điện, tắt máy, mất mạng)? Mở lại app, bấm <b>Tiếp tục</b> ở mục "Lần trước chưa xong", app chỉ copy phần còn thiếu.<br>
       <b>Kiểm tra thiếu</b>: liệt kê tệp chưa có ở thư mục đích (kèm đường dẫn), không copy gì.<br>
       <b>Nhật ký</b>: mọi lần chạy và từng tệp lỗi/thiếu được ghi vào Google Sheet "Drive Clone – Nhật ký" trong Drive của bạn.<br>
+      <b>Email</b>: lượt chạy lâu hơn 2 phút xong (hoặc dừng) thì app gửi 1 email tổng kết vào Gmail của bạn. Vẫn cần để tab mở đến khi xong.<br>
       <b>Khi nào nên dùng app?</b>
       <ul>
         <li>Chỉ copy 1 tệp hoặc vài tệp lẻ: không cần app, mở link → <b>⋮ → Tạo bản sao</b>.</li>
@@ -344,8 +345,11 @@ async function step(job) {
   }
 }
 
+// Email tổng kết cả lượt (1 email / lần bấm), chỉ khi lượt chạy đủ lâu để có thể bạn đã rời đi
+const MAIL_AFTER_MS = 2 * 60 * 1000;
 async function start(links, dest, mode) {
   setBusy(true, mode);
+  const t00 = Date.now(), done = [];
   for (const link of links) {
     const el = row(); setIcon(el, 'spin'); el.lastChild.innerHTML = `Đang mở…<span class="lnk">${esc(link)}</span>`;
     const t0 = Date.now();
@@ -359,7 +363,10 @@ async function start(links, dest, mode) {
       say(job.stopped ? `Dừng ${job.name}: ${job.stopped}` : mode === 'check'
         ? `Kiểm tra xong ${job.name}: thiếu ${job.missing} tệp`
         : `Xong ${job.name}: ${job.copied} tệp mới${job.errors ? `, ${job.errors} tệp lỗi` : ''}`);
+      const { name, url, done: d, stopped, copied, skipped, errors, missing } = job;
+      done.push({ link, mode, name, url, done: d, stopped, copied, skipped, errors, missing });
     } catch (err) {
+      done.push({ link, mode, name: job && job.name, url: job && job.url, error: err.message });
       setIcon(el, 'err');
       el.lastChild.innerHTML = `${esc(err.message)}${job && job.log ? ` · <a href="${esc(job.log)}">Nhật ký</a>` : ''}<span class="lnk">${esc(link)}</span>`;
       say(`Lỗi: ${err.message}`);
@@ -368,6 +375,7 @@ async function start(links, dest, mode) {
     }
   }
   setBusy(false);
+  if (Date.now() - t00 >= MAIL_AFTER_MS) run('notify', done).catch(() => {}); // gửi mail lỗi không ảnh hưởng kết quả copy
   run('history').then(renderPending).catch(() => {});
 }
 
