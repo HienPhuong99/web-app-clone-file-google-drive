@@ -160,7 +160,7 @@ function book_(create) {
 
 const status_ = (j) => j.stopped ? 'Dừng: ' + j.stopped
   : !j.done ? (j.mode === 'check' ? 'Đang kiểm tra' : 'Đang chạy')
-  : j.mode === 'check' ? (j.missing ? 'Còn thiếu' : 'Đủ')
+  : j.mode === 'check' ? (j.missing ? 'Còn thiếu' : j.errors ? 'Có tệp lỗi' : 'Đủ')
   : j.errors ? 'Xong, có lỗi' : 'Xong';
 
 /** Ghi/cập nhật dòng của lần chạy + đổ các dòng tệp lỗi/thiếu đang chờ. */
@@ -197,18 +197,18 @@ function history() {
   const start = Math.max(2, n - 299);
   const rows = sh.getRange(start, 1, n - start + 1, RUN_COLS.length).getValues();
   const latest = {};
-  rows.forEach((r, i) => { if (r[4] === 'Copy') latest[r[6] + '>' + r[7]] = { r, row: start + i }; });
+  rows.forEach((r, i) => {
+    // "Đang chạy/Đang kiểm tra" mà lâu không cập nhật (tab đóng, mất mạng) → "Bị gián đoạn", cả lần Kiểm tra
+    if (/^Đang/.test(r[3]) && Date.now() - new Date(r[2]).getTime() >= STALE_MS) {
+      r[3] = 'Bị gián đoạn';
+      sh.getRange(start + i, 4).setValue(r[3]);
+    }
+    if (r[4] === 'Copy') latest[r[6] + '>' + r[7]] = r;
+  });
   const pending = [];
   Object.keys(latest).forEach((key) => {
-    const { r, row } = latest[key];
-    let st = String(r[3]);
-    const updated = new Date(r[2]).getTime();
-    if (/^Đang/.test(st)) {
-      if (Date.now() - updated < STALE_MS) return; // đang chạy ở tab khác
-      st = 'Bị gián đoạn';
-      sh.getRange(row, 4).setValue(st);
-    }
-    if (st === 'Xong' || st === 'Đã ẩn') return;
+    const r = latest[key], st = String(r[3]), updated = new Date(r[2]).getTime();
+    if (/^Đang/.test(st) || st === 'Xong' || st === 'Đã ẩn') return; // đang chạy ở tab khác / đã xong
     pending.push({ id: String(r[0]), status: st, when: updated, name: String(r[5]), src: String(r[6]),
       dst: r[7] === 'My Drive' ? '' : String(r[7]), copied: Number(r[8]) || 0, errors: Number(r[10]) || 0 });
   });
@@ -300,6 +300,12 @@ function enqueue_(job, task, dstFolder, folder) {
 function step_(job) {
   const t0 = Date.now();
   const outOfTime = () => Date.now() - t0 > TIME_BUDGET_MS;
+  // Trình duyệt gửi lại sau khi mất kết nối: lần trước có thể đã copy thêm tệp mà job này chưa biết → đếm lại tệp ở đích
+  if (job.resync) {
+    const t = job.queue[0];
+    if (t && t.subDone && t.dst) t.have = retry_(() => have_(DriveApp.getFolderById(t.dst)));
+    job.resync = false;
+  }
   while (job.queue.length && !job.stopped) {
     const task = job.queue[0];
     const dstFolder = task.dst ? retry_(() => DriveApp.getFolderById(task.dst)) : null; // null: chế độ kiểm tra, đích chưa có thư mục này

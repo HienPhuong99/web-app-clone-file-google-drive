@@ -290,7 +290,7 @@ function show(el, link, job, t0) {
   const left = job.done ? '' : ` · còn ${job.queue.length} thư mục`;
   const log = job.log ? ` · <a href="${esc(job.log)}">Nhật ký</a>` : '';
   const last = !job.done && job.last ? `<span class="m">Vừa copy: ${esc(job.last)}</span>` : '';
-  const stop = job.stopped ? `<span class="m stop">${esc(job.stopped)}</span>` : '';
+  const stop = job.stopped || job.note ? `<span class="m stop">${esc(job.stopped || job.note)}</span>` : '';
   el.lastChild.innerHTML = `<a href="${esc(job.url)}">${esc(job.name)}</a><span class="m">${head}, ${counts}${left} · ${clock(Date.now() - t0)}${log}</span>${last}${stop}`
     + list('miss', job.missing, 'tệp chưa có', job.missingList) + list('err', job.errors, 'tệp lỗi', job.failed) + `<span class="lnk">${esc(link)}</span>`;
 }
@@ -328,6 +328,22 @@ function setBusy(on, mode) {
 // Lỡ đóng/tải lại trang khi đang chạy: trình duyệt hỏi lại (Safari trên iPhone bỏ qua, nhưng nhật ký vẫn ghi "Bị gián đoạn")
 addEventListener('beforeunload', (e) => { if (busy) { e.preventDefault(); e.returnValue = ''; } });
 
+// Mất mạng / máy ngủ / Google trả lỗi thoáng qua: chờ rồi gửi lại, không bỏ ngang cả thư mục.
+// Chờ ≥30s để lượt trước (≤ ~20s) chắc đã xong; resync = máy chủ đếm lại tệp ở đích để không copy trùng.
+// ponytail: lượt trước kẹt >30s (1 tệp rất lớn) vẫn có thể sinh 1 bản trùng; hiếm, chấp nhận
+const WAITS = [30, 60, 120, 240];
+async function step(job) {
+  for (let i = 0; ; i++) {
+    try { return await run('cloneStep', job); } catch (e) {
+      if (i >= WAITS.length || /đang được copy|Execute as/.test(e.message)) throw e;
+      job.note = `Mất kết nối (${e.message}). Tự thử lại sau ${WAITS[i]} giây (lần ${i + 1}/${WAITS.length})…`;
+      await new Promise((ok) => setTimeout(ok, WAITS[i] * 1000));
+      job.note = '';
+      job.resync = true;
+    }
+  }
+}
+
 async function start(links, dest, mode) {
   setBusy(true, mode);
   for (const link of links) {
@@ -339,7 +355,7 @@ async function start(links, dest, mode) {
       say(`${mode === 'check' ? 'Đang kiểm tra' : 'Đang copy'} ${job.name}`);
       show(el, link, job, t0);
       tick = setInterval(() => show(el, link, job, t0), 1000); // đồng hồ chạy cả khi đang chờ máy chủ
-      while (!job.done) { job = await run('cloneStep', job); show(el, link, job, t0); }
+      while (!job.done) { job = await step(job); show(el, link, job, t0); }
       say(job.stopped ? `Dừng ${job.name}: ${job.stopped}` : mode === 'check'
         ? `Kiểm tra xong ${job.name}: thiếu ${job.missing} tệp`
         : `Xong ${job.name}: ${job.copied} tệp mới${job.errors ? `, ${job.errors} tệp lỗi` : ''}`);
