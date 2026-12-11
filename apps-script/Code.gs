@@ -268,6 +268,19 @@ function me() {
 function cloneStart(source, dest, mode) {
   guard_();
   mode = mode === 'check' ? 'check' : 'copy';
+  try {
+    return start_(source, dest, mode);
+  } catch (e) {
+    // link không mở được / đang copy ở tab khác: ghi vào nhật ký để xem lại được (trước đây chỉ hiện trên màn hình)
+    try {
+      logRun_({ id: 'r' + Utilities.getUuid().slice(0, 8), mode, started: Date.now(), name: '(không mở được)', src: String(source).trim(),
+        dst: String(dest || '').trim(), copied: 0, skipped: 0, errors: 0, missing: 0, rows: [] }, 'Lỗi: ' + e.message);
+    } catch (e2) { /* vẫn báo lỗi gốc */ }
+    throw e;
+  }
+}
+
+function start_(source, dest, mode) {
   const src = open_(parseId_(source));
   const dstRoot = String(dest || '').trim() ? DriveApp.getFolderById(parseId_(dest)) : DriveApp.getRootFolder();
   const name = src.item.getName();

@@ -68,7 +68,7 @@ mkFile('c', mkFolder('SUB', old.id).id);
 const mails = [];
 const MailApp = { sendEmail: (m) => mails.push(m) };
 const ctx = { MailApp, SpreadsheetApp, PropertiesService, LockService, Utilities, Date, JSON,
-  DriveApp: { getFileById: (id) => { if (!items[id] || items[id].isFolder) throw new Error('nf'); return items[id]; }, getFolderById: (id) => items[id], getRootFolder: () => root,
+  DriveApp: { getFileById: (id) => { if (!items[id] || items[id].isFolder) throw new Error('nf'); return items[id]; }, getFolderById: (id) => { if (!items[id]) throw new Error('nf'); return items[id]; }, getRootFolder: () => root,
     continueFileIterator: (t) => iter(JSON.parse(t).map((id) => items[id])), continueFolderIterator: (t) => iter(JSON.parse(t).map((id) => items[id])) },
   MimeType: { SHORTCUT: 's', FOLDER: 'folder' }, Session: { getActiveUser: () => ({ getEmail: () => 'me' }), getEffectiveUser: () => ({ getEmail: () => 'me' }) } };
 vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../apps-script/Code.gs'), 'utf8'), ctx);
@@ -192,5 +192,12 @@ assert.strictEqual(mails[0].subject, 'Drive Clone: xong 3 link, 2 cần xem lạ
 assert(mails[0].htmlBody.includes('A&lt;b&gt;') && !mails[0].htmlBody.includes('A<b>'));
 assert(mails[0].htmlBody.includes('Xong') && mails[0].htmlBody.includes('Còn thiếu') && mails[0].htmlBody.includes('Lỗi: Không mở được') && mails[0].htmlBody.includes('L3'));
 ctx.notify([]); assert.strictEqual(mails.length, 1, 'không gửi email rỗng');
+
+// 13. Link không mở được: báo lỗi và ghi 1 dòng "Lỗi: ..." vào nhật ký
+const nRuns = book().getSheetByName('Lần chạy').rows.length;
+assert.throws(() => ctx.cloneStart('https://drive.google.com/drive/folders/khong_ton_tai_123', ''), /Không mở được/);
+const last = book().getSheetByName('Lần chạy').rows.slice(-1)[0];
+assert.strictEqual(book().getSheetByName('Lần chạy').rows.length, nRuns + 1);
+assert(last[3].startsWith('Lỗi: Không mở được') && last[6].includes('khong_ton_tai_123') && last[0][0] === 'r');
 
 console.log('mock test OK');
