@@ -61,11 +61,15 @@ function find_(parent, name) {
 /** Dùng lại thư mục con cùng tên nếu đã có (để chạy tiếp lần copy dở), chưa có thì tạo. */
 const subfolder_ = (parent, name) => find_(parent, name) || parent.createFolder(name);
 
-/** Đếm tệp đã có trong thư mục đích theo tên: {tên: số lượng} – tệp trùng tên sẽ được bỏ qua. */
+// Khoá object trong job (ID thư mục, tên tệp) luôn có hậu tố "~": google.script.run từ chối khoá kết thúc bằng "__"
+// (vd. ID "…WqI__" → "User properties cannot end with __", lượt chạy chết tại đó), và tên như "constructor" không đụng Object.prototype.
+const k_ = (s) => s + '~';
+
+/** Đếm tệp đã có trong thư mục đích theo tên: {tên~: số lượng} – tệp trùng tên sẽ được bỏ qua. */
 function have_(folder) {
   const m = {};
   const it = folder.searchFiles('trashed = false');
-  while (it.hasNext()) { const n = it.next().getName(); m[n] = (m[n] || 0) + 1; }
+  while (it.hasNext()) { const n = k_(it.next().getName()); m[n] = (m[n] || 0) + 1; }
   return m;
 }
 
@@ -288,7 +292,7 @@ function start_(source, dest, mode) {
     // mã có tiền tố chữ: mã toàn số / dạng "12e45678" bị Sheets đổi thành số → không tìm lại được dòng
     id: 'r' + Utilities.getUuid().slice(0, 8), mode, started: Date.now(), src: String(source).trim(), dst: String(dest || '').trim(),
     key: src.item.getId() + '>' + dstRoot.getId(), name, url: url_(src.item),
-    copied: 0, skipped: 0, errors: 0, missing: 0, failed: [], missingList: [], rows: [], streak: 0, seen: {}, queue: [], done: false,
+    copied: 0, skipped: 0, errors: 0, missing: 0, failed: [], missingList: [], rows: [], streak: 0, seen: {}, queue: [], done: false, kv: 1,
   };
   lease_(job, true);
   if (src.type === 'file') {
@@ -304,7 +308,7 @@ function start_(source, dest, mode) {
   }
   const root = mode === 'check' ? find_(dstRoot, name) : subfolder_(dstRoot, name);
   if (root) job.url = root.getUrl();
-  job.seen[src.item.getId()] = 1;
+  job.seen[k_(src.item.getId())] = 1;
   job.queue.push({ src: src.item.getId(), dst: root && root.getId(), path: name, token: null, subDone: false });
   return finish_(job);
 }
@@ -333,8 +337,8 @@ function finish_(job) {
 /** Đưa một thư mục con (hoặc thư mục mà lối tắt trỏ tới) vào hàng đợi; bỏ qua nếu đã gặp (lối tắt vòng lặp). */
 function enqueue_(job, task, dstFolder, folder) {
   const id = folder.getId();
-  if (job.seen[id]) return;
-  job.seen[id] = 1;
+  if (job.seen[k_(id)]) return;
+  job.seen[k_(id)] = 1;
   const name = folder.getName();
   const dst = !dstFolder ? null : job.mode === 'check' ? find_(dstFolder, name) : subfolder_(dstFolder, name);
   job.queue.push({ src: id, dst: dst && dst.getId(), path: join_(task.path, name), token: null, subDone: false });
@@ -343,6 +347,12 @@ function enqueue_(job, task, dstFolder, folder) {
 function step_(job) {
   const t0 = Date.now();
   const outOfTime = () => Date.now() - t0 > TIME_BUDGET_MS;
+  if (!job.kv) { // job từ bản cũ đang chạy dở: khoá chưa có hậu tố "~"
+    const fix = (o) => { const m = {}; for (const n in o || {}) m[k_(n)] = o[n]; return m; };
+    job.seen = fix(job.seen);
+    job.queue.forEach((t) => { if (t.have) t.have = fix(t.have); if (t.used) t.used = fix(t.used); });
+    job.kv = 1;
+  }
   // Trình duyệt gửi lại sau khi mất kết nối: lần trước có thể đã copy thêm tệp mà job này chưa biết → đếm lại tệp ở đích,
   // trừ đi các tệp đã xử lý trước token (task.used) vì vòng lặp sẽ không gặp lại chúng – nếu không, tệp trùng tên phía sau bị bỏ sót
   if (job.resync) {
@@ -385,8 +395,8 @@ function step_(job) {
           f = rk ? DriveApp.getFileByIdAndResourceKey(id, rk) : DriveApp.getFileById(id);
           name = f.getName();
         }
-        const used = () => { task.used[name] = (task.used[name] || 0) + 1; };
-        if (task.have[name]) { task.have[name]--; used(); job.skipped++; continue; } // đã có ở đích → bỏ qua
+        const key = k_(name), used = () => { task.used[key] = (task.used[key] || 0) + 1; };
+        if (task.have[key]) { task.have[key]--; used(); job.skipped++; continue; } // đã có ở đích → bỏ qua
         if (job.mode === 'check') { missing_(job, task.path, f); continue; }
         // ponytail: lỗi "timed out" sau khi Google đã copy xong có thể sinh 1 bản trùng khi thử lại; hiếm, chấp nhận
         retry_(() => f.makeCopy(name, dstFolder));

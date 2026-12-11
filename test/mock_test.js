@@ -73,7 +73,8 @@ const ctx = { MailApp, SpreadsheetApp, PropertiesService, LockService, Utilities
   MimeType: { SHORTCUT: 's', FOLDER: 'folder' }, Session: { getActiveUser: () => ({ getEmail: () => 'me' }), getEffectiveUser: () => ({ getEmail: () => 'me' }) } };
 vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../apps-script/Code.gs'), 'utf8'), ctx);
 
-const noDates = (o) => JSON.stringify(o, function (k, v) { assert(!(this[k] instanceof Date), 'Date in job: ' + k); return v; });
+// như google.script.run: không Date, không khoá kết thúc bằng "__" ("User properties cannot end with __")
+const noDates = (o) => JSON.stringify(o, function (k, v) { assert(!(this[k] instanceof Date), 'Date in job: ' + k); assert(!/__$/.test(k), 'key ends with __: ' + k); return v; });
 const link = (f) => 'https://drive.google.com/drive/folders/' + f.id;
 function runAll(s, d, mode) { let job = ctx.cloneStart(s, d, mode); noDates(job); while (!job.done) { job = JSON.parse(noDates(ctx.cloneStep(JSON.parse(JSON.stringify(job))))); } return job; }
 const names = (f) => Object.values(items).filter((x) => x.parent === f && !x.isFolder).map((x) => x.name).sort();
@@ -164,10 +165,10 @@ const s6 = mkFolder('S6', 'shared'); ['dup', 'a', 'dup'].forEach((n) => mkFile(n
 let j = ctx.cloneStart(link(s6), '');
 const dst6 = Object.values(items).find((x) => x.parent === root.id && x.name === 'S6');
 j.queue[0].subDone = true; j.queue[0].have = {}; j.queue[0].used = {};
-mkFile('dup', dst6.id); j.queue[0].used.dup = 1; // lượt trước đã copy 'dup' đầu tiên
+mkFile('dup', dst6.id); j.queue[0].used['dup~'] = 1; // lượt trước đã copy 'dup' đầu tiên
 j.queue[0].token = JSON.stringify(Object.values(items).filter((x) => x.parent === s6.id).slice(1).map((x) => x.id));
 j.resync = true;
-while (!j.done) j = JSON.parse(JSON.stringify(ctx.cloneStep(JSON.parse(JSON.stringify(j)))));
+while (!j.done) j = JSON.parse(noDates(ctx.cloneStep(JSON.parse(noDates(j)))));
 assert.deepStrictEqual(names(dst6.id), ['a', 'dup', 'dup'], 'dup thứ 2 vẫn được copy');
 assert.strictEqual(j.id[0], 'r', 'mã lần chạy có tiền tố chữ');
 
@@ -199,5 +200,16 @@ assert.throws(() => ctx.cloneStart('https://drive.google.com/drive/folders/khong
 const last = book().getSheetByName('Lần chạy').rows.slice(-1)[0];
 assert.strictEqual(book().getSheetByName('Lần chạy').rows.length, nRuns + 1);
 assert(last[3].startsWith('Lỗi: Không mở được') && last[6].includes('khong_ton_tai_123') && last[0][0] === 'r');
+
+// 14. Job từ bản cũ đang chạy dở (khoá chưa có hậu tố): chuyển đổi, không copy lại tệp đã có
+const s8 = mkFolder('S8', 'shared'); ['x1', 'x2', 'x3'].forEach((n) => mkFile(n, s8.id));
+let j8 = ctx.cloneStart(link(s8), '');
+const dst8 = Object.values(items).find((x) => x.parent === root.id && x.name === 'S8');
+mkFile('x1', dst8.id); mkFile('x2', dst8.id);
+delete j8.kv; j8.seen = { [s8.id]: 1 };
+Object.assign(j8.queue[0], { subDone: true, have: { x1: 1, x2: 1 }, used: {} });
+while (!j8.done) j8 = JSON.parse(noDates(ctx.cloneStep(JSON.parse(JSON.stringify(j8)))));
+assert.deepStrictEqual(names(dst8.id), ['x1', 'x2', 'x3'], 'không copy trùng x1, x2');
+assert.deepStrictEqual([j8.copied, j8.skipped], [1, 2]);
 
 console.log('mock test OK');
