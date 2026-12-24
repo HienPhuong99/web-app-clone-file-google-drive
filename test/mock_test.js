@@ -13,7 +13,7 @@ function mkFile(name, parent, fail = []) {
 }
 function mkShortcut(name, parent, target) {
   const f = mkFile(name, parent);
-  Object.assign(f, { getMimeType: () => 's', getTargetId: () => target.id, getTargetMimeType: () => (target.isFolder ? 'folder' : 'x'), getTargetResourceKey: () => null });
+  Object.assign(f, { getMimeType: () => 's', getTargetId: () => target.id, getTargetMimeType: () => (target.isFolder ? 'folder' : 'x'), getTargetResourceKey: () => target.rk || null });
   return f;
 }
 function mkFolder(name, parent) {
@@ -28,12 +28,14 @@ function mkFolder(name, parent) {
 
 // --- Sheets / Properties / Lock fakes ---
 const books = {};
+// giống Sheets thật: dấu ' ở đầu chỉ để đánh dấu "đây là chữ", còn "=…" thành công thức, "1-2" thành ngày
+const cell = (v) => typeof v !== 'string' ? v : v[0] === "'" ? v.slice(1) : /^[=+]/.test(v) ? '#CÔNG THỨC' : /^\d+[-/]\d+$/.test(v) ? '#NGÀY' : v;
 function mkSheet(name) {
   const rows = [];
-  return { name, rows, appendRow: (r) => rows.push(r.slice()), getLastRow: () => rows.length, setFrozenRows() {},
+  return { name, rows, appendRow: (r) => rows.push(r.map(cell)), getLastRow: () => rows.length, setFrozenRows() {},
     getRange(a, c, nr = 1, nc = 1) {
       if (a === 'A:A') return { createTextFinder: (t) => ({ matchEntireCell() { return this; }, findNext: () => { const i = rows.findIndex((r) => String(r[0]) === t); return i < 0 ? null : { getRow: () => i + 1 }; } }) };
-      return { setValues(v) { v.forEach((r, i) => { rows[a - 1 + i] = rows[a - 1 + i] || []; r.forEach((x, j) => { rows[a - 1 + i][c - 1 + j] = x; }); }); return this; },
+      return { setValues(v) { v.forEach((r, i) => { rows[a - 1 + i] = rows[a - 1 + i] || []; r.forEach((x, j) => { rows[a - 1 + i][c - 1 + j] = cell(x); }); }); return this; },
         setFontWeight() { return this; }, setValue(x) { rows[a - 1][c - 1] = x; }, getValues: () => rows.slice(a - 1, a - 1 + nr).map((r) => r.slice(c - 1, c - 1 + nc)) };
     } };
 }
@@ -68,15 +70,17 @@ mkFile('c', mkFolder('SUB', old.id).id);
 const mails = [];
 const MailApp = { sendEmail: (m) => mails.push(m) };
 const ctx = { MailApp, SpreadsheetApp, PropertiesService, LockService, Utilities, Date, JSON,
-  DriveApp: { getFileById: (id) => { if (!items[id] || items[id].isFolder) throw new Error('nf'); return items[id]; }, getFolderById: (id) => { if (!items[id]) throw new Error('nf'); return items[id]; }, getRootFolder: () => root,
+  DriveApp: { getFileById: (id) => { if (!items[id] || items[id].isFolder || items[id].rk) throw new Error('nf'); return items[id]; }, getFolderById: (id) => { if (!items[id] || items[id].rk) throw new Error('nf'); return items[id]; }, getRootFolder: () => root,
+    getFileByIdAndResourceKey: (id, rk) => { if (!items[id] || items[id].isFolder || items[id].rk !== rk) throw new Error('nf'); return items[id]; },
+    getFolderByIdAndResourceKey: (id, rk) => { if (!items[id] || !items[id].isFolder || items[id].rk !== rk) throw new Error('nf'); return items[id]; },
     continueFileIterator: (t) => iter(JSON.parse(t).map((id) => items[id])), continueFolderIterator: (t) => iter(JSON.parse(t).map((id) => items[id])) },
   MimeType: { SHORTCUT: 's', FOLDER: 'folder' }, Session: { getActiveUser: () => ({ getEmail: () => 'me' }), getEffectiveUser: () => ({ getEmail: () => 'me' }) } };
 vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../apps-script/Code.gs'), 'utf8'), ctx);
 
 // như google.script.run: không Date, không khoá kết thúc bằng "__" ("User properties cannot end with __")
-const noDates = (o) => JSON.stringify(o, function (k, v) { assert(!(this[k] instanceof Date), 'Date in job: ' + k); assert(!/__$/.test(k), 'key ends with __: ' + k); return v; });
+const noDates = (o) => JSON.stringify(o, function (k, v) { assert(!(this[k] instanceof Date), 'Date in job: ' + k); assert(!/__$/.test(k), 'key ends with __: ' + k); assert(v !== undefined || k === '', 'undefined in job: ' + k); return v; });
 const link = (f) => 'https://drive.google.com/drive/folders/' + f.id;
-function runAll(s, d, mode) { let job = ctx.cloneStart(s, d, mode); noDates(job); while (!job.done) { job = JSON.parse(noDates(ctx.cloneStep(JSON.parse(JSON.stringify(job))))); } return job; }
+function runAll(s, d, mode) { let job = ctx.cloneStart(s, d, mode); noDates(job); for (let i = 0; !job.done; i++) { assert(i < 50, 'chạy mãi không dừng'); job = JSON.parse(noDates(ctx.cloneStep(JSON.parse(JSON.stringify(job))))); } return job; }
 const names = (f) => Object.values(items).filter((x) => x.parent === f && !x.isFolder).map((x) => x.name).sort();
 const book = () => books[props.LOG_ID];
 const runRow = (id) => book().getSheetByName('Lần chạy').rows.find((r) => r[0] === id);
@@ -211,5 +215,60 @@ Object.assign(j8.queue[0], { subDone: true, have: { x1: 1, x2: 1 }, used: {} });
 while (!j8.done) j8 = JSON.parse(noDates(ctx.cloneStep(JSON.parse(JSON.stringify(j8)))));
 assert.deepStrictEqual(names(dst8.id), ['x1', 'x2', 'x3'], 'không copy trùng x1, x2');
 assert.deepStrictEqual([j8.copied, j8.skipped], [1, 2]);
+
+const kid = (parent, name) => Object.values(items).find((x) => x.parent === parent && x.name === name);
+
+// 15. Thư mục đích nằm trong chính thư mục nguồn: copy một lần rồi dừng, không tự copy bản sao của mình mãi
+for (const name of ['S15', 'IN']) {
+  const s15 = mkFolder('S15', root.id); mkFile('m', s15.id); const in15 = mkFolder('IN', s15.id); mkFile('n', in15.id);
+  const dst = name === 'IN' ? in15 : s15;
+  job = runAll(link(s15), link(dst));
+  const out = kid(dst.id, 'S15');
+  assert.deepStrictEqual(names(out.id), ['m'], 'đích ' + name);
+  assert.deepStrictEqual(names(kid(out.id, 'IN').id), ['n'], 'đích ' + name);
+  assert(!kid(out.id, 'S15') && !kid(kid(out.id, 'IN').id, 'S15'), 'không lồng thêm bản sao, đích ' + name);
+}
+
+// 16. Hai thư mục con trùng tên gộp vào một thư mục đích: tệp trùng tên của thư mục thứ hai vẫn được copy
+const s16 = mkFolder('S16', 'shared');
+for (const own of ['chỉ1', 'chỉ2']) { const d = mkFolder('TRÙNG', s16.id); mkFile('bìa', d.id); mkFile(own, d.id); }
+assert.strictEqual(runAll(link(s16), '', 'check').missing, 4);
+job = runAll(link(s16), '');
+assert.deepStrictEqual([job.copied, job.skipped], [4, 0]);
+assert.deepStrictEqual(names(kid(kid(root.id, 'S16').id, 'TRÙNG').id), ['bìa', 'bìa', 'chỉ1', 'chỉ2']);
+assert.strictEqual(runAll(link(s16), '', 'check').missing, 0);
+job = runAll(link(s16), '');
+assert.deepStrictEqual([job.copied, job.skipped], [0, 4], 'chạy lại không copy thêm');
+
+// 17. Link chia sẻ kiểu cũ có resourcekey: tệp, thư mục, và lối tắt tới thư mục
+const f17 = Object.assign(mkFile('cũ.pdf', 'shared'), { rk: '0-abc' });
+assert.strictEqual(runAll(`https://drive.google.com/file/d/${f17.id}/view?usp=sharing&resourcekey=0-abc`, '').copied, 1);
+const s17 = Object.assign(mkFolder('S17', 'shared'), { rk: '0-Kh_9' }); mkFile('g', s17.id);
+assert.strictEqual(runAll(link(s17) + '?resourcekey=0-Kh_9&usp=sharing', '').copied, 1);
+const s17b = mkFolder('S17B', 'shared'); mkShortcut('tắt', s17b.id, Object.assign(mkFolder('CÓ KHOÁ', 'shared'), { rk: '0-z' }));
+mkFile('h', kid('shared', 'CÓ KHOÁ').id);
+assert.strictEqual(runAll(link(s17b), '').copied, 1);
+
+// 18. Tên tệp ghi vào nhật ký luôn là chữ, đúng nguyên văn
+const s18 = mkFolder('=1+1', 'shared');
+['=A1', '+x', "'nháy"].forEach((n) => mkFile(n, s18.id));
+job = runAll(link(s18), '', 'check');
+assert.strictEqual(runRow(job.id)[5], '=1+1');
+assert.deepStrictEqual(book().getSheetByName('Tệp lỗi - thiếu').rows.filter((r) => r[0] === job.id).map((r) => r[3]).sort(), ["=1+1/'nháy", '=1+1/+x', '=1+1/=A1']);
+const f18 = mkFile('3-4', 'shared');
+job = runAll('https://drive.google.com/file/d/' + f18.id, '');
+assert.strictEqual(runRow(job.id)[5], '3-4');
+
+// 19. Bấm Dừng: nhả khoá, nhật ký ghi "Dừng", Tiếp tục chỉ copy phần còn thiếu
+const s19 = mkFolder('S19', 'shared'); mkFile('v', s19.id);
+const j19 = ctx.cloneStop(ctx.cloneStart(link(s19), ''));
+noDates(j19);
+assert(j19.done && j19.copied === 0 && runRow(j19.id)[3].startsWith('Dừng: '));
+assert(!(('run:' + j19.key) in props), 'nhả khoá');
+assert(ctx.history().pending.some((x) => x.id === j19.id));
+assert.strictEqual(runAll(link(s19), '').copied, 1);
+
+// 20. Link thư mục đích sai: nói rõ là do thư mục đích
+assert.throws(() => ctx.cloneStart(link(s19), 'https://drive.google.com/drive/folders/khong_ton_tai_456'), /thư mục đích/);
 
 console.log('mock test OK');

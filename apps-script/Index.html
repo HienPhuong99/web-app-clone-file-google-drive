@@ -121,6 +121,7 @@ label{display:block;font-size:15px;font-weight:600;letter-spacing:-.01em;margin:
 .bar{position:sticky;bottom:max(14px,env(safe-area-inset-bottom));z-index:10;isolation:isolate;display:flex;gap:4px;padding:4px;border-radius:999px;margin-top:4px}
 .bar .btn{position:relative;z-index:3;display:flex;align-items:center;justify-content:center;gap:8px;flex:1;min-width:0;min-height:46px;font-size:16px}
 .bar .btn.tint{flex:1.4}
+.bar .btn[hidden]{display:none}
 .bar .btn:disabled{color:var(--muted);cursor:wait}
 .bar .ico{width:18px;height:18px;color:inherit}
 .sr{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
@@ -236,13 +237,13 @@ textarea,input{-webkit-backdrop-filter:none;backdrop-filter:none;background:rgb(
   </form>
   <div id="log" class="card"></div>
   <p id="sr" class="sr" aria-live="polite"></p>
-  <div class="bar"><button id="go" class="btn tint" form="f" value="copy">Clone</button><button id="check" class="btn" form="f" value="check">Kiểm tra thiếu</button></div>
+  <div class="bar"><button id="go" class="btn tint" form="f" value="copy">Clone</button><button id="check" class="btn" form="f" value="check">Kiểm tra thiếu</button><button type="button" id="stop" class="btn" hidden>Dừng</button></div>
 </main>
 <script>
 'use strict';
 const $ = (s) => document.querySelector(s);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-let email = '', busy = false;
+let email = '', busy = false, stopping = false;
 const run = (fn, ...a) => new Promise((ok, fail) => google.script.run.withSuccessHandler(ok).withFailureHandler((e) => fail(new Error(e && e.message ? e.message : String(e))))[fn](...a));
 
 run('me').then((h) => { email = h.email; renderPending(h); })
@@ -322,10 +323,15 @@ function renderPending(h) {
 
 function setBusy(on, mode) {
   busy = on;
-  for (const b of document.querySelectorAll('.bar .btn, #plist .btn')) b.disabled = on;
+  stopping = false;
+  for (const b of document.querySelectorAll('.bar .btn[form], #plist .btn')) b.disabled = on;
+  $('#go').hidden = on && mode === 'check'; $('#check').hidden = on && mode !== 'check'; // đủ chỗ cho nút Dừng trên điện thoại
+  $('#stop').hidden = !on; $('#stop').disabled = false; $('#stop').textContent = 'Dừng';
   if (on) (mode === 'check' ? $('#check') : $('#go')).innerHTML = ICON.spin + (mode === 'check' ? 'Đang kiểm tra…' : 'Đang copy…');
   else { $('#go').textContent = 'Clone'; $('#check').textContent = 'Kiểm tra thiếu'; }
 }
+// Dừng sau lượt đang chạy (≤ ~20 giây); máy chủ ghi nhật ký và nhả khoá để "Tiếp tục" được ngay
+$('#stop').onclick = () => { stopping = true; $('#stop').disabled = true; $('#stop').textContent = 'Đang dừng…'; };
 // Lỡ đóng/tải lại trang khi đang chạy: trình duyệt hỏi lại (Safari trên iPhone bỏ qua, nhưng nhật ký vẫn ghi "Bị gián đoạn")
 addEventListener('beforeunload', (e) => { if (busy) { e.preventDefault(); e.returnValue = ''; } });
 
@@ -338,9 +344,10 @@ async function step(job) {
     try { return await run('cloneStep', job); } catch (e) {
       if (i >= WAITS.length || /đang được copy|Execute as|^Lỗi: /.test(e.message)) throw e;
       job.note = `Mất kết nối (${e.message}). Tự thử lại sau ${WAITS[i]} giây (lần ${i + 1}/${WAITS.length})…`;
-      await new Promise((ok) => setTimeout(ok, WAITS[i] * 1000));
+      for (const end = Date.now() + WAITS[i] * 1000; Date.now() < end && !stopping;) await new Promise((ok) => setTimeout(ok, 500));
       job.note = '';
       job.resync = true;
+      if (stopping) return job;
     }
   }
 }
@@ -351,6 +358,7 @@ async function start(links, dest, mode) {
   setBusy(true, mode);
   const t00 = Date.now(), done = [];
   for (const link of links) {
+    if (stopping) break; // các link sau vẫn còn trong ô nhập
     const el = row(); setIcon(el, 'spin'); el.lastChild.innerHTML = `Đang mở…<span class="lnk">${esc(link)}</span>`;
     const t0 = Date.now();
     let job, tick;
@@ -359,7 +367,7 @@ async function start(links, dest, mode) {
       say(`${mode === 'check' ? 'Đang kiểm tra' : 'Đang copy'} ${job.name}`);
       show(el, link, job, t0);
       tick = setInterval(() => show(el, link, job, t0), 1000); // đồng hồ chạy cả khi đang chờ máy chủ
-      while (!job.done) { job = await step(job); show(el, link, job, t0); }
+      while (!job.done) { job = stopping ? await run('cloneStop', job) : await step(job); show(el, link, job, t0); }
       say(job.stopped ? `Dừng ${job.name}: ${job.stopped}` : mode === 'check'
         ? `Kiểm tra xong ${job.name}: thiếu ${job.missing} tệp`
         : `Xong ${job.name}: ${job.copied} tệp mới${job.errors ? `, ${job.errors} tệp lỗi` : ''}`);
