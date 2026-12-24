@@ -28,23 +28,26 @@ function guard_() {
   }
 }
 
-/** Lấy ID từ link Drive/Docs hoặc ID trần. */
-function parseId_(text) {
+/** Lấy {id, rk} từ link Drive/Docs hoặc ID trần; rk = resourcekey của link chia sẻ kiểu cũ (thiếu thì Google báo không tìm thấy). */
+function parse_(text) {
   const s = String(text || '').trim();
   const m = s.match(/\/(?:d|folders)\/([\w-]{10,})/) || s.match(/[?&]id=([\w-]{10,})/) || s.match(/^([\w-]{10,})$/);
   if (!m) throw new Error('Không nhận ra link Google Drive: ' + s);
-  return m[1];
+  return { id: m[1], rk: (s.match(/[?&]resourcekey=([\w-]+)/i) || [])[1] };
 }
 
-/** Trả về {type:'file'|'folder', item} – tự giải shortcut. */
-function open_(id) {
+const file_ = (id, rk) => rk ? DriveApp.getFileByIdAndResourceKey(id, rk) : DriveApp.getFileById(id);
+const folder_ = (id, rk) => rk ? DriveApp.getFolderByIdAndResourceKey(id, rk) : DriveApp.getFolderById(id);
+
+/** Trả về {type:'file'|'folder', item, rk} – tự giải shortcut. */
+function open_({ id, rk }) {
   try {
-    const f = DriveApp.getFileById(id);
-    if (f.getMimeType() === MimeType.SHORTCUT) return open_(f.getTargetId());
+    const f = file_(id, rk);
+    if (f.getMimeType() === MimeType.SHORTCUT) return open_({ id: f.getTargetId(), rk: f.getTargetResourceKey() });
     if (f.getMimeType() !== MimeType.FOLDER) return { type: 'file', item: f };
   } catch (e) { /* có thể là thư mục */ }
   try {
-    return { type: 'folder', item: DriveApp.getFolderById(id) };
+    return { type: 'folder', item: folder_(id, rk), rk };
   } catch (e) {
     throw new Error('Không mở được (link sai, chưa được chia sẻ với tài khoản này, hoặc đã bị xoá).');
   }
@@ -71,6 +74,12 @@ function have_(folder) {
   const it = folder.searchFiles('trashed = false');
   while (it.hasNext()) { const n = k_(it.next().getName()); m[n] = (m[n] || 0) + 1; }
   return m;
+}
+
+/** Bớt đi các tệp ở đích đã được ghép với tệp nguồn (used), để tệp trùng tên phía sau không bị bỏ sót. */
+function unmatched_(have, used) {
+  for (const n in used || {}) have[n] = Math.max(0, (have[n] || 0) - used[n]);
+  return have;
 }
 
 /** Phân loại lỗi: full = Drive đầy, daily = hết hạn mức ngày, temp = Google bận (thử lại được), perm = còn lại. */
@@ -167,6 +176,9 @@ const status_ = (j) => j.stopped ? 'Dừng: ' + j.stopped
   : j.mode === 'check' ? (j.missing ? 'Còn thiếu' : j.errors ? 'Có tệp lỗi' : 'Đủ')
   : j.errors ? 'Xong, có lỗi' : 'Xong';
 
+/** Dấu ' ở đầu để Sheets giữ nguyên chữ: tên tệp như "3-4" không bị đổi thành ngày hay số. */
+const text_ = (row) => row.map((v) => typeof v === 'string' && /^['=+\-@\d]/.test(v) ? "'" + v : v);
+
 /** Ghi/cập nhật dòng của lần chạy + đổ các dòng tệp lỗi/thiếu đang chờ. */
 function logRun_(job, status) {
   const lock = LockService.getUserLock();
@@ -174,14 +186,14 @@ function logRun_(job, status) {
   try {
     const ss = book_(true);
     const runs = sheet_(ss, RUNS, RUN_COLS);
-    const vals = [job.id, new Date(job.started), new Date(), status, job.mode === 'check' ? 'Kiểm tra' : 'Copy', job.name,
-      job.src, job.dst || 'My Drive', job.copied, job.skipped, job.errors, job.missing, job.last || ''];
+    const vals = text_([job.id, new Date(job.started), new Date(), status, job.mode === 'check' ? 'Kiểm tra' : 'Copy', job.name,
+      job.src, job.dst || 'My Drive', job.copied, job.skipped, job.errors, job.missing, job.last || '']);
     const hit = runs.getRange('A:A').createTextFinder(job.id).matchEntireCell(true).findNext();
     if (hit) runs.getRange(hit.getRow(), 1, 1, vals.length).setValues([vals]);
     else runs.appendRow(vals);
     if (job.rows.length) {
       const files = sheet_(ss, FILES, FILE_COLS);
-      files.getRange(files.getLastRow() + 1, 1, job.rows.length, FILE_COLS.length).setValues(job.rows);
+      files.getRange(files.getLastRow() + 1, 1, job.rows.length, FILE_COLS.length).setValues(job.rows.map(text_));
     }
     job.rows = [];
     job.log = ss.getUrl();
@@ -285,8 +297,14 @@ function cloneStart(source, dest, mode) {
 }
 
 function start_(source, dest, mode) {
-  const src = open_(parseId_(source));
-  const dstRoot = String(dest || '').trim() ? DriveApp.getFolderById(parseId_(dest)) : DriveApp.getRootFolder();
+  const src = open_(parse_(source));
+  let dstRoot = null;
+  if (String(dest || '').trim()) {
+    const to = parse_(dest);
+    try { dstRoot = folder_(to.id, to.rk); } catch (e) {
+      throw new Error('Không mở được thư mục đích (link sai, không phải thư mục, hoặc tài khoản này không có quyền).');
+    }
+  } else dstRoot = DriveApp.getRootFolder();
   const name = src.item.getName();
   const job = {
     // mã có tiền tố chữ: mã toàn số / dạng "12e45678" bị Sheets đổi thành số → không tìm lại được dòng
@@ -308,8 +326,10 @@ function start_(source, dest, mode) {
   }
   const root = mode === 'check' ? find_(dstRoot, name) : subfolder_(dstRoot, name);
   if (root) job.url = root.getUrl();
-  job.seen[k_(src.item.getId())] = 1;
-  job.queue.push({ src: src.item.getId(), dst: root && root.getId(), path: name, token: null, subDone: false });
+  const id = src.item.getId();
+  job.seen[k_(id)] = 1;
+  if (root) job.seen[k_(root.getId())] = 1; // đích nằm trong nguồn: không copy lại chính bản sao
+  job.queue.push({ src: id, rk: src.rk || null, dst: root && root.getId(), path: name, token: null, subDone: false });
   return finish_(job);
 }
 
@@ -327,6 +347,13 @@ function cloneStep(job) {
   return finish_(job);
 }
 
+/** Người dùng bấm Dừng: ghi nhật ký, nhả khoá; "Tiếp tục" sẽ copy phần còn lại. */
+function cloneStop(job) {
+  guard_();
+  job.stopped = 'Bạn đã bấm Dừng.' + (job.mode === 'copy' ? ' Bấm Tiếp tục để copy phần còn lại.' : '');
+  return finish_(job);
+}
+
 function finish_(job) {
   if (job.stopped) job.done = true;
   lease_(job, !job.done);
@@ -335,13 +362,14 @@ function finish_(job) {
 }
 
 /** Đưa một thư mục con (hoặc thư mục mà lối tắt trỏ tới) vào hàng đợi; bỏ qua nếu đã gặp (lối tắt vòng lặp). */
-function enqueue_(job, task, dstFolder, folder) {
+function enqueue_(job, task, dstFolder, folder, rk) {
   const id = folder.getId();
   if (job.seen[k_(id)]) return;
   job.seen[k_(id)] = 1;
   const name = folder.getName();
   const dst = !dstFolder ? null : job.mode === 'check' ? find_(dstFolder, name) : subfolder_(dstFolder, name);
-  job.queue.push({ src: id, dst: dst && dst.getId(), path: join_(task.path, name), token: null, subDone: false });
+  if (dst) job.seen[k_(dst.getId())] = 1;
+  job.queue.push({ src: id, rk: rk || null, dst: dst && dst.getId(), path: join_(task.path, name), token: null, subDone: false });
 }
 
 function step_(job) {
@@ -358,9 +386,7 @@ function step_(job) {
   if (job.resync) {
     const t = job.queue[0];
     if (t && t.subDone && t.dst) {
-      const m = retry_(() => have_(DriveApp.getFolderById(t.dst)));
-      for (const n in t.used || {}) m[n] = Math.max(0, (m[n] || 0) - t.used[n]);
-      t.have = m;
+      t.have = unmatched_(retry_(() => have_(DriveApp.getFolderById(t.dst))), t.used);
     }
     job.resync = false;
   }
@@ -369,17 +395,17 @@ function step_(job) {
     const dstFolder = task.dst ? retry_(() => DriveApp.getFolderById(task.dst)) : null; // null: chế độ kiểm tra, đích chưa có thư mục này
     if (!task.subDone) {
       // có giới hạn giờ: thư mục có hàng nghìn thư mục con (mỗi cái 1 lần tìm/tạo) không làm 1 lượt vượt 6 phút
-      const subs = retry_(() => task.subToken ? DriveApp.continueFolderIterator(task.subToken) : DriveApp.getFolderById(task.src).getFolders());
+      const subs = retry_(() => task.subToken ? DriveApp.continueFolderIterator(task.subToken) : folder_(task.src, task.rk).getFolders());
       while (subs.hasNext()) {
         if (outOfTime()) { task.subToken = subs.getContinuationToken(); return; }
         enqueue_(job, task, dstFolder, subs.next()); // gặp lại thư mục đã thêm thì enqueue_ bỏ qua (job.seen)
       }
-      task.have = dstFolder ? retry_(() => have_(dstFolder)) : {};
-      task.used = {};
+      task.used = task.used || {}; // có sẵn nếu thư mục trùng tên trước đó đã ghép vào cùng đích
+      task.have = dstFolder ? unmatched_(retry_(() => have_(dstFolder)), task.used) : {};
       task.subDone = true;
     }
     task.used = task.used || {}; // job từ bản cũ đang chạy dở chưa có trường này
-    const files = retry_(() => task.token ? DriveApp.continueFileIterator(task.token) : DriveApp.getFolderById(task.src).getFiles());
+    const files = retry_(() => task.token ? DriveApp.continueFileIterator(task.token) : folder_(task.src, task.rk).getFiles());
     while (files.hasNext()) {
       if (outOfTime()) { task.token = files.getContinuationToken(); return; }
       let f = files.next(), name = f.getName();
@@ -389,10 +415,10 @@ function step_(job) {
           // tệp chia sẻ qua link cũ / Classroom cần resource key, thiếu thì Drive báo "Không thể tìm thấy mục có mã đã cung cấp"
           const id = f.getTargetId(), rk = f.getTargetResourceKey();
           if (f.getTargetMimeType() === MimeType.FOLDER) {
-            enqueue_(job, task, dstFolder, rk ? DriveApp.getFolderByIdAndResourceKey(id, rk) : DriveApp.getFolderById(id));
+            enqueue_(job, task, dstFolder, folder_(id, rk), rk);
             continue;
           }
-          f = rk ? DriveApp.getFileByIdAndResourceKey(id, rk) : DriveApp.getFileById(id);
+          f = file_(id, rk);
           name = f.getName();
         }
         const key = k_(name), used = () => { task.used[key] = (task.used[key] || 0) + 1; };
@@ -410,6 +436,8 @@ function step_(job) {
       }
     }
     job.queue.shift();
+    // hai thư mục nguồn trùng tên gộp vào một đích: báo cho thư mục sau biết tệp nào ở đích đã có chủ
+    if (task.dst) job.queue.forEach((t) => { if (t.dst === task.dst) t.used = Object.assign({}, task.used); });
     if (outOfTime()) return;
   }
   job.done = true;

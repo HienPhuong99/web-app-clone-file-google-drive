@@ -29,6 +29,8 @@ dán link được share → (tuỳ chọn) dán link thư mục đích → bấ
   - Trang *Lần chạy*: giờ, link, thư mục đích, trạng thái (Đang chạy / Xong / Xong, có lỗi / Dừng / Bị gián đoạn), số tệp mới, bỏ qua, lỗi, thiếu.
   - Trang *Tệp lỗi - thiếu*: từng tệp kèm **đường dẫn**, loại lỗi (tạm thời / cố định / Drive đầy / hết hạn mức) và lý do.
 - **Cúp điện, tắt máy, mất mạng giữa chừng**: phần đã copy vẫn còn trong Drive (Google copy trên máy chủ, không có tệp hỏng nửa chừng). Mở lại app → mục **Lần trước chưa xong** → **Tiếp tục**; tệp đã có tự bỏ qua.
+- **Dừng**: nút Dừng hiện khi đang chạy; app dừng sau lượt hiện tại (khoảng 20 giây), bấm **Tiếp tục** để copy phần còn lại.
+- Thư mục đích được phép nằm trong thư mục nguồn; bản sao không bị copy lồng vào chính nó.
 - **Kiểm tra thiếu**: liệt kê tệp chưa có ở thư mục đích, không copy gì.
 - Tự thử lại khi Google báo bận (3 lần); dừng sớm và báo rõ khi Drive đầy hoặc chạm hạn mức trong ngày.
 - Không chạy trùng: cùng link + cùng thư mục đích đang copy ở tab/máy khác thì báo và chờ (tab cũ đóng thì khoảng 2 phút sau chạy được).
